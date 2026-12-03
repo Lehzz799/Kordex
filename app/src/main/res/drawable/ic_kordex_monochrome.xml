@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Left vertical stem of stylized K -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,30 L42,30 L42,78 L34,78 Z" />
+    <!-- Upper & lower diagonal strokes of K -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M43,53 L64,30 L74,30 L51,54 L74,78 L63,78 L43,56 Z" />
+    <!-- Subtle audio wave arc -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:pathData="M67,44 A15,15 0 0,1 67,64" />
+</vector>

@@ -1,0 +1,6 @@
+{
+  "name": "Kordex",
+  "description": "Kordex music player for Android",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
