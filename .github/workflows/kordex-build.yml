@@ -51,29 +51,38 @@ jobs:
         run: chmod +x gradlew
 
       - name: Siapkan init script (matikan minify/R8)
-        # Dua run sebelumnya mati persis di :app:minifyReleaseWithR8 (runner kena
-        # shutdown signal di tahap paling rakus RAM). Minify dimatikan lewat init
-        # script yang dibuat workflow ini — source project TIDAK diubah.
-        # Efeknya: APK lebih besar & tidak diobfuscate, tapi build bisa selesai.
+        # Run-run sebelumnya mati persis di :app:minifyReleaseWithR8 (runner kena
+        # shutdown signal di tahap paling rakus RAM). Versi init script pertama
+        # ternyata tidak ngefek (R8 tetap jalan), jadi versi ini pakai
+        # afterEvaluate + assignment properti. Source project TIDAK diubah.
         run: |
           cat > "$HOME/kordex-init.gradle" <<'GRADLE'
           allprojects { project ->
-              project.plugins.withId('com.android.application') {
-                  def androidExt = project.extensions.getByName('android')
-                  androidExt.buildTypes.release.minifyEnabled false
-                  androidExt.buildTypes.release.shrinkResources false
+              project.afterEvaluate {
+                  if (project.plugins.hasPlugin('com.android.application')) {
+                      def androidExt = project.extensions.getByName('android')
+                      androidExt.buildTypes.each { bt ->
+                          bt.minifyEnabled = false
+                          bt.shrinkResources = false
+                      }
+                  }
               }
           }
           GRADLE
           cat "$HOME/kordex-init.gradle"
 
-      - name: Build release APK
+      - name: Build debug APK (pasti jadi, tanpa R8)
         # gradle.properties bawaan project membatasi heap di 1536M (terlalu kecil
-        # untuk compile release project ini -> OutOfMemoryError di Kotlin compiler).
+        # untuk compile project ini -> OutOfMemoryError di Kotlin compiler).
         # Di workflow ini heap-nya dinaikkan lewat command line, source tidak diubah.
+        run: ./gradlew :app:assembleDebug --stacktrace -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8 -Djava.awt.headless=true" -Pkotlin.daemon.jvmargs="-Xmx5g -Djava.awt.headless=true"
+
+      - name: Build release APK (tanpa minify)
+        continue-on-error: true
         run: ./gradlew :app:assembleRelease --stacktrace -I "$HOME/kordex-init.gradle" -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8 -Djava.awt.headless=true" -Pkotlin.daemon.jvmargs="-Xmx5g -Djava.awt.headless=true"
 
       - name: Upload APK artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: Kordex-APK
