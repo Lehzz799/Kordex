@@ -50,11 +50,28 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Siapkan init script (matikan minify/R8)
+        # Dua run sebelumnya mati persis di :app:minifyReleaseWithR8 (runner kena
+        # shutdown signal di tahap paling rakus RAM). Minify dimatikan lewat init
+        # script yang dibuat workflow ini — source project TIDAK diubah.
+        # Efeknya: APK lebih besar & tidak diobfuscate, tapi build bisa selesai.
+        run: |
+          cat > "$HOME/kordex-init.gradle" <<'GRADLE'
+          allprojects { project ->
+              project.plugins.withId('com.android.application') {
+                  def androidExt = project.extensions.getByName('android')
+                  androidExt.buildTypes.release.minifyEnabled false
+                  androidExt.buildTypes.release.shrinkResources false
+              }
+          }
+          GRADLE
+          cat "$HOME/kordex-init.gradle"
+
       - name: Build release APK
         # gradle.properties bawaan project membatasi heap di 1536M (terlalu kecil
         # untuk compile release project ini -> OutOfMemoryError di Kotlin compiler).
         # Di workflow ini heap-nya dinaikkan lewat command line, source tidak diubah.
-        run: ./gradlew :app:assembleRelease --stacktrace -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8 -Djava.awt.headless=true" -Pkotlin.daemon.jvmargs="-Xmx5g -Djava.awt.headless=true"
+        run: ./gradlew :app:assembleRelease --stacktrace -I "$HOME/kordex-init.gradle" -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8 -Djava.awt.headless=true" -Pkotlin.daemon.jvmargs="-Xmx5g -Djava.awt.headless=true"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
