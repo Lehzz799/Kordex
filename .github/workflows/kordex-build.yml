@@ -51,7 +51,10 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build release APK
-        run: ./gradlew :app:assembleRelease --stacktrace
+        # gradle.properties bawaan project membatasi heap di 1536M (terlalu kecil
+        # untuk compile release project ini -> OutOfMemoryError di Kotlin compiler).
+        # Di workflow ini heap-nya dinaikkan lewat command line, source tidak diubah.
+        run: ./gradlew :app:assembleRelease --stacktrace -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8 -Djava.awt.headless=true" -Pkotlin.daemon.jvmargs="-Xmx5g -Djava.awt.headless=true"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
