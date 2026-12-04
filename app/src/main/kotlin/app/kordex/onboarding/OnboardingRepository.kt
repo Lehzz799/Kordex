@@ -110,7 +110,14 @@ class OnboardingRepository
         private fun appInstallationData(): OnboardingPermissionData {
             val isAllowed =
                 Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-                    context.packageManager.canRequestPackageInstalls()
+                    try {
+                        context.packageManager.canRequestPackageInstalls()
+                    } catch (e: SecurityException) {
+                        // Tanpa deklarasi REQUEST_INSTALL_PACKAGES di manifest,
+                        // sebagian device melempar SecurityException di API ini.
+                        // Anggap belum diizinkan supaya onboarding tidak crash.
+                        false
+                    }
 
             return if (isAllowed) {
                 OnboardingPermissionData(
