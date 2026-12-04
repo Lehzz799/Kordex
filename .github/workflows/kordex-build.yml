@@ -15,7 +15,7 @@ jobs:
     env:
       STORE_PASSWORD: kordex-store-pass
       KEY_ALIAS: kordex
-      KEY_PASSWORD: kordex-key-pass
+      KEY_PASSWORD: kordex-store-pass
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -70,12 +70,12 @@ jobs:
           cat "$HOME/kordex-init.gradle"
 
       - name: Build release APK (R8/minify nyala, ukuran normal)
-        continue-on-error: true
         # Heap dituning 4g/3g: kombinasi 6g/5g sebelumnya bikin runner kehabisan
         # RAM persis di tahap R8. Source project TIDAK diubah.
         run: ./gradlew :app:assembleRelease --stacktrace -I "$HOME/kordex-init.gradle" -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8 -Djava.awt.headless=true" -Pkotlin.daemon.jvmargs="-Xmx3g -Djava.awt.headless=true"
 
       - name: Build debug APK (cadangan)
+        continue-on-error: true
         run: ./gradlew :app:assembleDebug --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8 -Djava.awt.headless=true" -Pkotlin.daemon.jvmargs="-Xmx3g -Djava.awt.headless=true"
 
       - name: Upload APK artifact
