@@ -178,8 +178,7 @@ class MusicDatabase(
         AutoMigration(from = 19, to = 20, spec = Migration19To20::class),
         AutoMigration(from = 20, to = 21, spec = Migration20To21::class),
         AutoMigration(from = 21, to = 22),
-        AutoMigration(from = 41, to = 42),
-        AutoMigration(from = 42, to = 43),
+        AutoMigration(from = 41, to = 43),
     ],
 )
 @TypeConverters(Converters::class)
