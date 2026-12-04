@@ -666,7 +666,9 @@ fun PlayerMenu(
                     onClick = { showPitchTempoDialog = true },
                 )
             }
-            if (onOpenControlCenter != null || onOpenSharePoster != null || onOpenListeningAura != null || onOpenFocusTimer != null) {
+            // Always shown: the section permanently contains "Buat Video Lirik" and
+            // "Kordex Lab & Dynamic Island" next to the optional dialog shortcuts.
+            run {
                 MenuSection(title = "Kordex Studio") {
                     if (onOpenControlCenter != null) {
                         action(
@@ -708,6 +710,16 @@ fun PlayerMenu(
                             },
                         )
                     }
+                    action(
+                        title = "Buat Video Lirik",
+                        icon = R.drawable.slow_motion_video,
+                        navigates = true,
+                        onClick = {
+                            onDismiss()
+                            playerBottomSheetState.collapseSoft()
+                            navController.navigate("video_lyrics_studio")
+                        },
+                    )
                     action(
                         title = "Kordex Lab & Dynamic Island",
                         icon = R.drawable.auto_awesome,
