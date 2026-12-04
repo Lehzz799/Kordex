@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -88,6 +89,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.edit
@@ -104,6 +107,10 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import coil3.compose.AsyncImage
+import coil3.imageLoader
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.toBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -122,15 +129,20 @@ import app.kordex.constants.DynamicIslandLyricsOnExpandKey
 import app.kordex.constants.DynamicIslandOffsetXKey
 import app.kordex.constants.DynamicIslandOffsetYKey
 import app.kordex.constants.DynamicIslandScaleKey
+import app.kordex.constants.DynamicIslandTheme
+import app.kordex.constants.DynamicIslandThemeKey
 import app.kordex.constants.DynamicIslandTickerModeKey
 import app.kordex.constants.EdgeLightingEnabledKey
 import app.kordex.constants.EdgeQuickDrawerEnabledKey
 import app.kordex.constants.FloatingLyricsEnabledKey
 import app.kordex.constants.FloatingLyricsLockedKey
 import app.kordex.constants.LockScreenLyricsEnabledKey
+import app.kordex.extensions.toEnum
 import app.kordex.playback.MusicService
+import app.kordex.videolyrics.ArtworkPalette
 import app.kordex.videolyrics.LyricLine
 import app.kordex.videolyrics.LyricWord
+import app.kordex.videolyrics.VideoArtworkPaletteExtractor
 import app.kordex.ui.component.AudioVisualizerBars
 import app.kordex.utils.dataStore
 import kotlin.math.roundToInt
@@ -143,6 +155,7 @@ private data class OverlayPrefsSnapshot(
     val offsetY: Float = 14f,
     val scale: Float = 1f,
     val showProgress: Boolean = true,
+    val dynamicIslandTheme: DynamicIslandTheme = DynamicIslandTheme.GLASS,
     val floatingLyricsEnabled: Boolean = false,
     val floatingLyricsLocked: Boolean = false,
     val lockScreenLyricsEnabled: Boolean = false,
@@ -241,6 +254,7 @@ class KordexOverlayService :
                                 offsetY = prefs[DynamicIslandOffsetYKey] ?: 14f,
                                 scale = prefs[DynamicIslandScaleKey] ?: 1f,
                                 showProgress = prefs[DynamicIslandProgressKey] ?: true,
+                                dynamicIslandTheme = prefs[DynamicIslandThemeKey].toEnum(DynamicIslandTheme.GLASS),
                                 floatingLyricsEnabled = prefs[FloatingLyricsEnabledKey] ?: false,
                                 floatingLyricsLocked = prefs[FloatingLyricsLockedKey] ?: false,
                                 lockScreenLyricsEnabled = prefs[LockScreenLyricsEnabledKey] ?: false,
@@ -361,6 +375,7 @@ class KordexOverlayService :
                                 tickerMode = currentPrefs.tickerMode,
                                 scale = currentPrefs.scale,
                                 showProgress = currentPrefs.showProgress,
+                                theme = currentPrefs.dynamicIslandTheme,
                                 onTogglePlayPause = { sendMusicAction(ACTION_KORDEX_PLAY_PAUSE) },
                                 onNext = { sendMusicAction(ACTION_KORDEX_NEXT) },
                                 onPrevious = { sendMusicAction(ACTION_KORDEX_PREV) },
@@ -607,6 +622,7 @@ private fun DynamicIslandOverlayContent(
     tickerMode: Boolean,
     scale: Float,
     showProgress: Boolean,
+    theme: DynamicIslandTheme,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
@@ -620,21 +636,48 @@ private fun DynamicIslandOverlayContent(
         label = "islandScale",
     )
 
+    // COVER_TINT only: palette for the current artwork, via the Video Lyrics
+    // extractor (cache first; otherwise load the artwork once through Coil —
+    // the same pattern VideoLyricsViewModel.loadArtworkBitmap uses). Null
+    // palette -> resolveDynamicIslandColors falls back to SOLID_DARK.
+    val context = LocalContext.current
+    var coverPalette by remember(snapshot.mediaId) { mutableStateOf<ArtworkPalette?>(null) }
+    LaunchedEffect(theme, snapshot.mediaId, snapshot.artworkUrl) {
+        if (theme != DynamicIslandTheme.COVER_TINT) {
+            coverPalette = null
+            return@LaunchedEffect
+        }
+        val paletteKey = snapshot.mediaId ?: snapshot.artworkUrl
+        coverPalette = paletteKey?.let { VideoArtworkPaletteExtractor.getCached(it) }
+        if (coverPalette == null && paletteKey != null && !snapshot.artworkUrl.isNullOrBlank()) {
+            coverPalette =
+                runCatching {
+                    val request =
+                        ImageRequest
+                            .Builder(context)
+                            .data(snapshot.artworkUrl)
+                            .allowHardware(false)
+                            .size(256)
+                            .build()
+                    val bitmap = context.imageLoader.execute(request).image?.toBitmap()
+                    bitmap?.let { VideoArtworkPaletteExtractor.extractPalette(paletteKey, it) }
+                }.getOrNull()
+        }
+    }
+    val colors = resolveDynamicIslandColors(theme, coverPalette)
+
+    // Interpolated position so the word-timed lyrics stay in sync between the
+    // holder's event-driven snapshot updates (same estimator the lock screen uses).
+    val estimatedPositionMs = rememberEstimatedPositionMs(snapshot)
+
     val cornerShape = RoundedCornerShape(if (expanded) 26.dp else 50.dp)
-    val glassBrush =
+    val backgroundBrush =
         Brush.linearGradient(
-            listOf(
-                PillBg.copy(alpha = 0.94f),
-                Color(0xFF102444).copy(alpha = 0.92f),
-            ),
+            listOf(colors.backgroundTop, colors.backgroundBottom),
         )
     val borderBrush =
         Brush.linearGradient(
-            listOf(
-                PillRimSilver.copy(alpha = 0.75f),
-                PillSoftBlue.copy(alpha = 0.7f),
-                PillAzure.copy(alpha = 0.65f),
-            ),
+            listOf(colors.borderStart, colors.borderEnd),
         )
 
     Box(
@@ -645,7 +688,7 @@ private fun DynamicIslandOverlayContent(
                     scaleX = animatedScale
                     scaleY = animatedScale
                 }.clip(cornerShape)
-                .background(glassBrush, cornerShape)
+                .background(backgroundBrush, cornerShape)
                 .border(1.25.dp, borderBrush, cornerShape)
                 .combinedClickable(
                     onClick = { expanded = !expanded },
@@ -663,7 +706,13 @@ private fun DynamicIslandOverlayContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.widthIn(min = 176.dp, max = 250.dp),
             ) {
-                IslandArtworkThumb(url = snapshot.artworkUrl, sizeDp = 24)
+                IslandArtworkThumb(
+                    url = snapshot.artworkUrl,
+                    sizeDp = 24,
+                    borderColor = colors.artworkBorder,
+                    placeholderColor = colors.artworkPlaceholder,
+                    placeholderIconColor = colors.controlIcon,
+                )
                 val compactLabel =
                     if (tickerMode && snapshot.currentLyricLine.isNotBlank()) {
                         snapshot.currentLyricLine
@@ -672,7 +721,7 @@ private fun DynamicIslandOverlayContent(
                     }
                 Text(
                     text = compactLabel,
-                    color = Color.White,
+                    color = colors.primaryText,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -682,8 +731,8 @@ private fun DynamicIslandOverlayContent(
                 AudioVisualizerBars(
                     isPlaying = snapshot.isPlaying,
                     barCount = 4,
-                    primaryColor = PillAzure,
-                    secondaryColor = PillSoftBlue,
+                    primaryColor = colors.visualizerPrimary,
+                    secondaryColor = colors.visualizerSecondary,
                     modifier = Modifier.size(width = 18.dp, height = 14.dp),
                 )
             }
@@ -696,11 +745,18 @@ private fun DynamicIslandOverlayContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    IslandArtworkThumb(url = snapshot.artworkUrl, sizeDp = 40, rounded = true)
+                    IslandArtworkThumb(
+                        url = snapshot.artworkUrl,
+                        sizeDp = 40,
+                        rounded = true,
+                        borderColor = colors.artworkBorder,
+                        placeholderColor = colors.artworkPlaceholder,
+                        placeholderIconColor = colors.controlIcon,
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = snapshot.trackTitle.ifBlank { "Kordex" },
-                            color = Color.White,
+                            color = colors.primaryText,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -708,7 +764,7 @@ private fun DynamicIslandOverlayContent(
                         )
                         Text(
                             text = snapshot.artist,
-                            color = PillRimSilver.copy(alpha = 0.78f),
+                            color = colors.secondaryText,
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -717,33 +773,39 @@ private fun DynamicIslandOverlayContent(
                     AudioVisualizerBars(
                         isPlaying = snapshot.isPlaying,
                         barCount = 5,
-                        primaryColor = PillAzure,
-                        secondaryColor = PillSoftBlue,
+                        primaryColor = colors.visualizerPrimary,
+                        secondaryColor = colors.visualizerSecondary,
                         modifier = Modifier.size(width = 24.dp, height = 18.dp),
                     )
                 }
 
-                // Single-line synced lyric shown cleanly inside the expanded Dynamic Island
+                // Synced lyrics inside the expanded island: same word-timed
+                // rendering as the lock screen (prev/next dimmed, current line
+                // highlighted per word), with the plain current/next line pair
+                // as fallback when no timed document matches this song.
                 if (lyricsOnExpand) {
-                    val lyricDisplay =
-                        snapshot.currentLyricLine.takeIf { it.isNotBlank() }
-                            ?: "${snapshot.trackTitle} • ${snapshot.artist}".trim(' ', '•')
                     Box(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(PillAzure.copy(alpha = 0.22f))
-                                .border(0.75.dp, PillSoftBlue.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .background(colors.lyricSurface)
+                                .border(0.75.dp, colors.lyricBorder, RoundedCornerShape(12.dp))
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                     ) {
-                        Text(
-                            text = lyricDisplay,
-                            color = PillRimSilver,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        SyncedLyricsBlock(
+                            snapshot = snapshot,
+                            positionMs = estimatedPositionMs,
+                            prevNextColor = colors.lyricPrevNext,
+                            sungColor = colors.lyricSung,
+                            currentColor = colors.lyricCurrent,
+                            upcomingColor = colors.lyricUpcoming,
+                            fallbackPrimaryColor = colors.lyricSung,
+                            fallbackSecondaryColor = colors.lyricPrevNext,
+                            prevNextFontSize = 11.sp,
+                            currentFontSize = 13.sp,
+                            textAlign = TextAlign.Start,
+                            currentMaxLines = 2,
                         )
                     }
                 }
@@ -758,7 +820,7 @@ private fun DynamicIslandOverlayContent(
                                     .fillMaxWidth()
                                     .height(3.dp)
                                     .clip(RoundedCornerShape(2.dp))
-                                    .background(Color.White.copy(alpha = 0.18f)),
+                                    .background(colors.progressTrack),
                         ) {
                             Box(
                                 modifier =
@@ -767,7 +829,9 @@ private fun DynamicIslandOverlayContent(
                                         .fillMaxHeight()
                                         .clip(RoundedCornerShape(2.dp))
                                         .background(
-                                            Brush.horizontalGradient(listOf(PillAzure, PillSoftBlue)),
+                                            Brush.horizontalGradient(
+                                                listOf(colors.progressFillStart, colors.progressFillEnd),
+                                            ),
                                         ),
                             )
                         }
@@ -777,12 +841,12 @@ private fun DynamicIslandOverlayContent(
                         ) {
                             Text(
                                 text = formatIslandTime(snapshot.positionMs),
-                                color = PillRimSilver.copy(alpha = 0.75f),
+                                color = colors.secondaryText,
                                 fontSize = 9.sp,
                             )
                             Text(
                                 text = formatIslandTime(snapshot.durationMs),
-                                color = PillRimSilver.copy(alpha = 0.75f),
+                                color = colors.secondaryText,
                                 fontSize = 9.sp,
                             )
                         }
@@ -798,7 +862,7 @@ private fun DynamicIslandOverlayContent(
                         Icon(
                             Icons.Rounded.SkipPrevious,
                             contentDescription = "Previous",
-                            tint = PillRimSilver,
+                            tint = colors.controlIcon,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -808,13 +872,14 @@ private fun DynamicIslandOverlayContent(
                             Modifier
                                 .size(36.dp)
                                 .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(PillAzure, PillSoftBlue)))
-                                .clickable { onTogglePlayPause() },
+                                .background(
+                                    Brush.linearGradient(listOf(colors.playButtonTop, colors.playButtonBottom)),
+                                ).clickable { onTogglePlayPause() },
                     ) {
                         Icon(
                             if (snapshot.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = "Play/Pause",
-                            tint = Color.White,
+                            tint = colors.playButtonIcon,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -822,7 +887,7 @@ private fun DynamicIslandOverlayContent(
                         Icon(
                             Icons.Rounded.SkipNext,
                             contentDescription = "Next",
-                            tint = PillRimSilver,
+                            tint = colors.controlIcon,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -831,7 +896,6 @@ private fun DynamicIslandOverlayContent(
         }
     }
 }
-
 private fun formatIslandTime(ms: Long): String {
     val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
     return "%d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
@@ -842,6 +906,9 @@ private fun IslandArtworkThumb(
     url: String?,
     sizeDp: Int,
     rounded: Boolean = false,
+    borderColor: Color = PillRimSilver.copy(alpha = 0.5f),
+    placeholderColor: Color = PillAzure.copy(alpha = 0.35f),
+    placeholderIconColor: Color = PillRimSilver,
 ) {
     val thumbShape = if (rounded) RoundedCornerShape(10.dp) else CircleShape
     if (!url.isNullOrBlank()) {
@@ -853,7 +920,7 @@ private fun IslandArtworkThumb(
                 Modifier
                     .size(sizeDp.dp)
                     .clip(thumbShape)
-                    .border(0.8.dp, PillRimSilver.copy(alpha = 0.5f), thumbShape),
+                    .border(0.8.dp, borderColor, thumbShape),
         )
     } else {
         Box(
@@ -862,12 +929,12 @@ private fun IslandArtworkThumb(
                 Modifier
                     .size(sizeDp.dp)
                     .clip(thumbShape)
-                    .background(PillAzure.copy(alpha = 0.35f)),
+                    .background(placeholderColor),
         ) {
             Icon(
                 Icons.Rounded.MusicNote,
                 contentDescription = null,
-                tint = PillRimSilver,
+                tint = placeholderIconColor,
                 modifier = Modifier.size((sizeDp * 0.6f).dp),
             )
         }
@@ -1117,6 +1184,148 @@ private fun rememberEstimatedPositionMs(snapshot: KordexOverlaySnapshot): Long {
     return if (duration > 0L) estimated.coerceIn(0L, duration) else estimated.coerceAtLeast(0L)
 }
 
+/** Previous/current/next lines resolved from the snapshot's word-timed document. */
+private data class TimedLyricsWindow(
+    val previousLine: LyricLine?,
+    val currentLine: LyricLine?,
+    val nextLine: LyricLine?,
+    val activeIndex: Int,
+)
+
+/**
+ * Resolves the timed-lyrics window for [positionMs], or null when there is no
+ * usable document: none published, empty, or its videoId does not match the
+ * currently playing media (stale document from the previous song).
+ */
+private fun resolveTimedLyricsWindow(
+    snapshot: KordexOverlaySnapshot,
+    positionMs: Long,
+): TimedLyricsWindow? {
+    val document = snapshot.lyricsDocument?.takeIf { it.videoId == snapshot.mediaId } ?: return null
+    val lines = document.lines
+    if (lines.isEmpty()) return null
+    val activeIndex = lines.indexOfLast { it.startMs <= positionMs }
+    return TimedLyricsWindow(
+        previousLine = if (activeIndex > 0) lines[activeIndex - 1] else null,
+        currentLine =
+            when {
+                activeIndex >= 0 -> lines[activeIndex]
+                else -> lines.firstOrNull()
+            },
+        nextLine =
+            when {
+                activeIndex >= 0 -> lines.getOrNull(activeIndex + 1)
+                else -> lines.getOrNull(1)
+            },
+        activeIndex = activeIndex,
+    )
+}
+
+/**
+ * Shared synced-lyrics rendering used by BOTH the lock-screen lyrics and the
+ * expanded Dynamic Island: previous/next lines dimmed, the current line with
+ * per-word highlighting from the word-timed document. Falls back to the plain
+ * current/next line pair from the snapshot when no timed document applies.
+ */
+@Composable
+private fun SyncedLyricsBlock(
+    snapshot: KordexOverlaySnapshot,
+    positionMs: Long,
+    prevNextColor: Color,
+    sungColor: Color,
+    currentColor: Color,
+    upcomingColor: Color,
+    fallbackPrimaryColor: Color,
+    fallbackSecondaryColor: Color,
+    prevNextFontSize: TextUnit,
+    currentFontSize: TextUnit,
+    textAlign: TextAlign,
+    currentMaxLines: Int,
+    prevNextMaxLines: Int = 1,
+    lineSpacing: Dp = 4.dp,
+    fallbackFontWeight: FontWeight = FontWeight.Medium,
+    fallbackUseTitleWhenBlank: Boolean = true,
+) {
+    val window = resolveTimedLyricsWindow(snapshot, positionMs)
+    val previousLine = window?.previousLine
+    val currentLine = window?.currentLine
+    val nextLine = window?.nextLine
+    Column(
+        horizontalAlignment =
+            if (textAlign == TextAlign.Center) Alignment.CenterHorizontally else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(lineSpacing),
+    ) {
+        if (window != null) {
+            if (previousLine != null) {
+                Text(
+                    text = previousLine.text,
+                    color = prevNextColor,
+                    fontSize = prevNextFontSize,
+                    textAlign = textAlign,
+                    maxLines = prevNextMaxLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (currentLine != null) {
+                Text(
+                    text =
+                        buildTimedLyricLine(
+                            line = currentLine,
+                            positionMs = if (window.activeIndex >= 0) positionMs else 0L,
+                            sungColor = sungColor,
+                            currentColor = currentColor,
+                            upcomingColor = upcomingColor,
+                        ),
+                    fontSize = currentFontSize,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = textAlign,
+                    maxLines = currentMaxLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (nextLine != null) {
+                Text(
+                    text = nextLine.text,
+                    color = prevNextColor,
+                    fontSize = prevNextFontSize,
+                    textAlign = textAlign,
+                    maxLines = prevNextMaxLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            val fallbackCurrent =
+                snapshot.currentLyricLine.takeIf { it.isNotBlank() }
+                    ?: if (fallbackUseTitleWhenBlank) {
+                        "${snapshot.trackTitle} • ${snapshot.artist}".trim(' ', '•')
+                    } else {
+                        ""
+                    }
+            if (fallbackCurrent.isNotBlank()) {
+                Text(
+                    text = fallbackCurrent,
+                    color = fallbackPrimaryColor,
+                    fontSize = currentFontSize,
+                    fontWeight = fallbackFontWeight,
+                    textAlign = textAlign,
+                    maxLines = currentMaxLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (snapshot.nextLyricLine.isNotBlank()) {
+                Text(
+                    text = snapshot.nextLyricLine,
+                    color = fallbackSecondaryColor,
+                    fontSize = prevNextFontSize,
+                    textAlign = textAlign,
+                    maxLines = prevNextMaxLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
 /**
  * Full-screen lock-screen lyrics: blurred artwork backdrop under a dark scrim,
  * title/artist, and the active lyric line with per-word highlight (BetterLyrics
@@ -1126,14 +1335,6 @@ private fun rememberEstimatedPositionMs(snapshot: KordexOverlaySnapshot): Long {
 @Composable
 private fun LockScreenLyricsContent(snapshot: KordexOverlaySnapshot) {
     val positionMs = rememberEstimatedPositionMs(snapshot)
-    val document = snapshot.lyricsDocument?.takeIf { it.videoId == snapshot.mediaId }
-    val lines = document?.lines.orEmpty()
-    val activeIndex =
-        if (lines.isEmpty()) {
-            -1
-        } else {
-            lines.indexOfLast { it.startMs <= positionMs }
-        }
 
     Box(
         modifier =
@@ -1193,75 +1394,24 @@ private fun LockScreenLyricsContent(snapshot: KordexOverlaySnapshot) {
 
             Spacer(modifier = Modifier.height(36.dp))
 
-            if (lines.isNotEmpty()) {
-                val prevLine = if (activeIndex > 0) lines[activeIndex - 1] else null
-                val currentLine =
-                    when {
-                        activeIndex >= 0 -> lines[activeIndex]
-                        else -> lines.firstOrNull()
-                    }
-                val nextLine =
-                    when {
-                        activeIndex >= 0 -> lines.getOrNull(activeIndex + 1)
-                        else -> lines.getOrNull(1)
-                    }
-
-                if (prevLine != null) {
-                    Text(
-                        text = prevLine.text,
-                        color = Color.White.copy(alpha = 0.38f),
-                        fontSize = 16.sp,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                }
-                if (currentLine != null) {
-                    Text(
-                        text = buildLockLyricLine(currentLine, if (activeIndex >= 0) positionMs else 0L),
-                        fontSize = 25.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (nextLine != null) {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = nextLine.text,
-                        color = Color.White.copy(alpha = 0.38f),
-                        fontSize = 16.sp,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            } else {
-                if (snapshot.currentLyricLine.isNotBlank()) {
-                    Text(
-                        text = snapshot.currentLyricLine,
-                        color = Color.White,
-                        fontSize = 25.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (snapshot.nextLyricLine.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = snapshot.nextLyricLine,
-                        color = Color.White.copy(alpha = 0.38f),
-                        fontSize = 16.sp,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            SyncedLyricsBlock(
+                snapshot = snapshot,
+                positionMs = positionMs,
+                prevNextColor = Color.White.copy(alpha = 0.38f),
+                sungColor = Color.White,
+                currentColor = PillSoftBlue,
+                upcomingColor = Color.White.copy(alpha = 0.45f),
+                fallbackPrimaryColor = Color.White,
+                fallbackSecondaryColor = Color.White.copy(alpha = 0.38f),
+                prevNextFontSize = 16.sp,
+                currentFontSize = 25.sp,
+                textAlign = TextAlign.Center,
+                currentMaxLines = 3,
+                prevNextMaxLines = 2,
+                lineSpacing = 14.dp,
+                fallbackFontWeight = FontWeight.Bold,
+                fallbackUseTitleWhenBlank = false,
+            )
 
             Spacer(modifier = Modifier.weight(1f))
         }
@@ -1269,19 +1419,24 @@ private fun LockScreenLyricsContent(snapshot: KordexOverlaySnapshot) {
 }
 
 /**
- * Builds the active line with per-word highlighting: sung words full white, the
- * word currently being sung in the island's soft blue, upcoming words dimmed.
+ * Builds the active line with per-word highlighting in the caller's colours:
+ * sung words in [sungColor], the word currently being sung in [currentColor],
+ * upcoming words in [upcomingColor]. Shared by the lock-screen lyrics and the
+ * expanded Dynamic Island (via SyncedLyricsBlock).
  * Word spans are located sequentially in the original line text (same approach
  * as the Video Lyrics renderer), so spacing/punctuation is preserved exactly.
  * Lines without word timings degrade to whole-line highlighting.
  */
-private fun buildLockLyricLine(
+private fun buildTimedLyricLine(
     line: LyricLine,
     positionMs: Long,
+    sungColor: Color,
+    currentColor: Color,
+    upcomingColor: Color,
 ): AnnotatedString {
-    val sungStyle = SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)
-    val currentStyle = SpanStyle(color = PillSoftBlue, fontWeight = FontWeight.Bold)
-    val upcomingStyle = SpanStyle(color = Color.White.copy(alpha = 0.45f), fontWeight = FontWeight.Bold)
+    val sungStyle = SpanStyle(color = sungColor, fontWeight = FontWeight.Bold)
+    val currentStyle = SpanStyle(color = currentColor, fontWeight = FontWeight.Bold)
+    val upcomingStyle = SpanStyle(color = upcomingColor, fontWeight = FontWeight.Bold)
 
     // Pre-locate every word span in the original line text; if any word cannot be
     // found, degrade to whole-line highlighting instead of a broken reconstruction.

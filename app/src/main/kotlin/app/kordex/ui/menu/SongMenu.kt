@@ -70,6 +70,7 @@ import app.kordex.constants.ListThumbnailSize
 import app.kordex.constants.SpeedDialSongIdsKey
 import app.kordex.db.entities.ArtistEntity
 import app.kordex.db.entities.Event
+import app.kordex.db.entities.ListenLaterEntity
 import app.kordex.db.entities.PlaylistSong
 import app.kordex.db.entities.Song
 import app.kordex.extensions.toMediaItem
@@ -152,6 +153,7 @@ fun SongMenu(
         remember(speedDialPins, songPin) {
             speedDialPins.any { it.type == songPin.type && it.id == songPin.id }
         }
+    val isInListenLater by database.isInListenLater(song.id).collectAsState(initial = false)
 
     val orderedArtists by produceState(initialValue = emptyList<ArtistEntity>(), song) {
         withContext(Dispatchers.IO) {
@@ -522,6 +524,33 @@ fun SongMenu(
             MenuQuickActions(actions = quickActions)
         },
     ) {
+        MenuSection(title = null) {
+            action(
+                title = if (isInListenLater) "Hapus dari Dengerin Nanti" else "Dengerin Nanti",
+                icon = R.drawable.history,
+                tone = if (isInListenLater) MenuRowTone.Active else MenuRowTone.Neutral,
+                onClick = {
+                    onDismiss()
+                    coroutineScope.launch(Dispatchers.IO) {
+                        if (isInListenLater) {
+                            database.deleteListenLater(song.id)
+                        } else {
+                            database.insertListenLater(
+                                ListenLaterEntity(
+                                    songId = song.id,
+                                    title = song.song.title,
+                                    artist = song.artists.joinToString { it.name },
+                                    thumbnailUrl = song.thumbnailUrl,
+                                    duration = song.song.duration,
+                                    isLocal = isLocalSong,
+                                ),
+                            )
+                        }
+                    }
+                },
+            )
+        }
+
         if (!isLocalSong) {
             MenuSection(title = stringResource(R.string.menu_section_library)) {
                 val inLibrary = song.song.inLibrary != null

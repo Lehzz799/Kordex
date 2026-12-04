@@ -91,8 +91,11 @@ import app.kordex.constants.PlayerDesignStyle
 import app.kordex.constants.PlayerDesignStyleKey
 import app.kordex.constants.SpeedDialSongIdsKey
 import app.kordex.models.MediaMetadata
+import app.kordex.playback.ABLoopStateHolder
+import app.kordex.playback.ABLoopStore
 import app.kordex.playback.CanvasArtworkRefetchResult
 import app.kordex.playback.ExoDownloadService
+import app.kordex.playback.SetPointBResult
 import app.kordex.ui.component.BottomSheetState
 import app.kordex.ui.component.ListDialog
 import app.kordex.ui.component.MenuAction
@@ -114,6 +117,7 @@ import app.kordex.utils.ExternalDownloaderLaunchResult
 import app.kordex.utils.SpeedDialPin
 import app.kordex.utils.SpeedDialPinType
 import app.kordex.utils.isLocalMediaId
+import app.kordex.utils.makeTimeString
 import app.kordex.utils.openExternalDownloader
 import app.kordex.utils.parseSpeedDialPins
 import app.kordex.utils.rememberEnumPreference
@@ -355,6 +359,14 @@ fun PlayerMenu(
 
     val playerThumbnails = remember(mediaMetadata.thumbnailUrl) { listOfNotNull(mediaMetadata.thumbnailUrl) }
     val playbackParameters by playerConnection.playbackParameters.collectAsState()
+
+    // A-B Loop (Item 8): shared with MusicService via ABLoopStateHolder.
+    // Points are read from the live player position, so they only make sense
+    // when this menu is for the song that is actually playing right now —
+    // not for a queued song opened from the queue (isQueueTrigger).
+    val abLoopState by ABLoopStateHolder.state.collectAsState()
+    val nowPlayingMetadata by playerConnection.mediaMetadata.collectAsState()
+    val isCurrentSongForABLoop = nowPlayingMetadata?.id == mediaMetadata.id
 
     val quickActions =
         buildList {
@@ -665,6 +677,107 @@ fun PlayerMenu(
                         "x${formatMultiplier(playbackParameters.speed)} • x${formatMultiplier(playbackParameters.pitch)}",
                     onClick = { showPitchTempoDialog = true },
                 )
+            }
+            // A-B Loop (Item 8): set A / set B from the current playback
+            // position, show the active range, and clear it. Enforcement and
+            // per-song restore live in MusicService + playback/ABLoop.kt.
+            if (isCurrentSongForABLoop) {
+                val abSongId = mediaMetadata.id
+                val abPointA = abLoopState.pointAMs.takeIf { abLoopState.songId == abSongId }
+                val abPointB = abLoopState.pointBMs.takeIf { abLoopState.songId == abSongId }
+                MenuSection(title = "A-B Loop") {
+                    if (abLoopState.isActive && abPointA != null && abPointB != null) {
+                        action(
+                            title = "Loop aktif: ${makeTimeString(abPointA)} – ${makeTimeString(abPointB)}",
+                            icon = R.drawable.repeat_on,
+                            supporting = "Lagu ini akan mengulang bagian tersebut",
+                            onClick = {},
+                        )
+                    }
+                    action(
+                        title = "Atur Titik A",
+                        icon = R.drawable.replay,
+                        supporting =
+                            if (abPointA != null) {
+                                "Titik A: ${makeTimeString(abPointA)}"
+                            } else {
+                                "Mulai loop dari posisi sekarang"
+                            },
+                        onClick = {
+                            val droppedB =
+                                ABLoopStateHolder.setPointA(
+                                    songId = abSongId,
+                                    positionMs = playerConnection.player.currentPosition.coerceAtLeast(0L),
+                                )
+                            if (droppedB) {
+                                // The new A invalidated the stored pair.
+                                coroutineScope.launch { ABLoopStore.remove(context, abSongId) }
+                                Toast
+                                    .makeText(
+                                        context,
+                                        "Titik B dihapus karena terlalu dekat dengan Titik A baru",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                            }
+                        },
+                    )
+                    action(
+                        title = "Atur Titik B",
+                        icon = R.drawable.repeat,
+                        supporting =
+                            when {
+                                abPointB != null -> "Titik B: ${makeTimeString(abPointB)}"
+                                abPointA == null -> "Atur Titik A dulu"
+                                else -> "Akhiri loop di posisi sekarang"
+                            },
+                        onClick = {
+                            when (
+                                ABLoopStateHolder.setPointB(
+                                    songId = abSongId,
+                                    positionMs = playerConnection.player.currentPosition.coerceAtLeast(0L),
+                                )
+                            ) {
+                                SetPointBResult.SET -> {
+                                    val updated = ABLoopStateHolder.state.value
+                                    val newA = updated.pointAMs
+                                    val newB = updated.pointBMs
+                                    if (newA != null && newB != null) {
+                                        coroutineScope.launch {
+                                            ABLoopStore.save(context, abSongId, newA, newB)
+                                        }
+                                    }
+                                }
+
+                                SetPointBResult.NO_POINT_A ->
+                                    Toast
+                                        .makeText(
+                                            context,
+                                            "Atur Titik A dulu sebelum Titik B",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+
+                                SetPointBResult.TOO_CLOSE_TO_A ->
+                                    Toast
+                                        .makeText(
+                                            context,
+                                            "Titik B harus lebih dari 0,5 detik setelah Titik A",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                            }
+                        },
+                    )
+                    if (abPointA != null || abPointB != null) {
+                        action(
+                            title = "Hapus A-B Loop",
+                            icon = R.drawable.delete,
+                            tone = MenuRowTone.Destructive,
+                            onClick = {
+                                ABLoopStateHolder.clear()
+                                coroutineScope.launch { ABLoopStore.remove(context, abSongId) }
+                            },
+                        )
+                    }
+                }
             }
             // Always shown: the section permanently contains "Buat Video Lirik" and
             // "Kordex Lab & Dynamic Island" next to the optional dialog shortcuts.

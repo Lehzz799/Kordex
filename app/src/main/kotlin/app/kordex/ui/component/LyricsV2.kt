@@ -119,6 +119,7 @@ import app.kordex.LocalPlayerConnection
 import app.kordex.R
 import app.kordex.constants.PlayerBackgroundStyle
 import app.kordex.constants.PlayerBackgroundStyleKey
+import app.kordex.favouritelyrics.FavouriteLyricsViewModel
 import app.kordex.lyrics.LyricsEntry
 import app.kordex.lyrics.LyricsLineAlignment
 import app.kordex.lyrics.LyricsSourceFormat
@@ -210,6 +211,7 @@ fun LyricsV2(
     lyricsLineBlurOverride: Boolean? = null,
     backdropHazeState: HazeState = rememberHazeState(),
     lyricsRenderViewModel: LyricsRenderViewModel = hiltViewModel(),
+    favouriteLyricsViewModel: FavouriteLyricsViewModel = hiltViewModel(),
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
     val player = playerConnection.player
@@ -221,6 +223,7 @@ fun LyricsV2(
 
     val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
     val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
+    val pinnedLyricLines by favouriteLyricsViewModel.pinnedLines.collectAsStateWithLifecycle()
 
     val preparedLyrics = (lyricsState as? LyricsRenderScreenState.Success)?.lyrics
     val preferences = preparedLyrics?.preferences
@@ -682,6 +685,14 @@ fun LyricsV2(
                 val isActive = isSynced && index == currentLineIndex
                 val isPast = isSynced && index < currentLineIndex
                 val isSelected = selectedIndices.contains(index)
+                val lineIsPinned =
+                    remember(pinnedLyricLines, mediaMetadata?.id, item.time) {
+                        val songId = mediaMetadata?.id
+                        songId != null &&
+                            pinnedLyricLines.any { pinned ->
+                                pinned.songId == songId && pinned.lineStartMs == item.time
+                            }
+                    }
 
                 // Distance-based alpha for non-active lines
                 val distanceFromActive = if (isSynced) abs(index - currentLineIndex) else 0
@@ -928,6 +939,50 @@ fun LyricsV2(
                                         .fillMaxWidth()
                                         .padding(top = (lyricsTextSize * V2TranslationGapFactor).dp),
                             )
+                        }
+
+                        // ── Favourite lyric line pin ("Baris Lirik Favorit") ──
+                        // Tap already seeks and long-press already enters the
+                        // share-selection mode, so pinning lives on this small
+                        // bookmark button instead of a gesture: it is shown on
+                        // the active line, and stays visible on any pinned line
+                        // so the pin can be undone in place. The click target is
+                        // a child of the line's combinedClickable column; its own
+                        // clickable consumes the press, so tap-to-seek is
+                        // unaffected elsewhere on the line.
+                        if (!isSelectionModeActive && item.text.isNotBlank() && (isActive || lineIsPinned)) {
+                            val metadata = mediaMetadata
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .padding(top = 6.dp)
+                                        .size(32.dp)
+                                        .background(
+                                            color = textColor.copy(alpha = 0.12f),
+                                            shape = CircleShape,
+                                        ).clickable(enabled = metadata != null) {
+                                            if (metadata != null) {
+                                                favouriteLyricsViewModel.togglePin(
+                                                    songId = metadata.id,
+                                                    songTitle = metadata.title,
+                                                    songArtist = metadata.artists.joinToString { it.name },
+                                                    lineText = item.text,
+                                                    lineStartMs = item.time,
+                                                )
+                                            }
+                                        },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter =
+                                        painterResource(
+                                            id = if (lineIsPinned) R.drawable.bookmark_filled else R.drawable.bookmark,
+                                        ),
+                                    contentDescription = null,
+                                    tint = textColor,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -1598,8 +1653,16 @@ private fun LrcBouncingWord(
 }
 
 // ──────────────────────────────────────────────────────────────────────
-// Instrumental break icon: music-note filled bottom-to-top over the gap
+// Instrumental break marker: Kordex KX logo filled bottom-to-top over the gap
 // ──────────────────────────────────────────────────────────────────────
+// Previously this drew a music-note path on a Canvas, filled bottom-to-top
+// with fillFraction = (position - start) / duration. The glyph is now the
+// Kordex KX brand mark (R.drawable.about_appbar, the TopAppBar brand logo):
+// the logo is drawn dim at inactiveAlpha and the bright copy is revealed
+// through a clip rect whose top edge sweeps up with the same fillFraction,
+// so the progress behaviour is unchanged — only the glyph changed. The
+// marker only exists for gaps LyricsUtils already classified as
+// instrumental (intro/outro gaps >= 5 s); shorter gaps still show nothing.
 
 @Composable
 private fun InstrumentalBreakItem(
@@ -1609,51 +1672,41 @@ private fun InstrumentalBreakItem(
     textColor: Color,
     inactiveAlpha: Float,
 ) {
-    val musicNotePath =
-        remember {
-            androidx.compose.ui.graphics.vector
-                .PathParser()
-                .parsePathString(
-                    "M10 21q-1.65 0-2.825-1.175T6 17t1.175-2.825T10 13q.575 0 1.063.138t.937.412V4" +
-                        "q0-.425.288-.712T13 3h4q.425 0 .713.288T18 4v2q0 .425-.288.713T17 7h-3v10" +
-                        "q0 1.65-1.175 2.825T10 21",
-                ).toPath()
-        }
-
-    androidx.compose.foundation.Canvas(modifier = Modifier.size(48.dp)) {
-        val currentPositionMs = currentPositionProvider()
-        val fillFraction =
-            if (durationMs > 0L) {
-                ((currentPositionMs - startTimeMs).toDouble() / durationMs.toDouble())
-                    .toFloat()
-                    .coerceIn(0f, 1f)
-            } else {
-                0f
-            }
-        val scaleX = size.width / 24f
-        val scaleY = size.height / 24f
-        val pivot = androidx.compose.ui.geometry.Offset.Zero
-
-        withTransform(
-            transformBlock = { scale(scaleX, scaleY, pivot) },
-        ) {
-            drawPath(path = musicNotePath, color = textColor.copy(alpha = inactiveAlpha))
-        }
-
-        if (fillFraction > 0f) {
-            val clipTop = size.height * (1f - fillFraction)
-            clipRect(
-                left = 0f,
-                top = clipTop,
-                right = size.width,
-                bottom = size.height,
-            ) {
-                withTransform(
-                    transformBlock = { scale(scaleX, scaleY, pivot) },
-                ) {
-                    drawPath(path = musicNotePath, color = textColor)
-                }
-            }
-        }
+    Box(modifier = Modifier.size(48.dp)) {
+        Icon(
+            painter = painterResource(id = R.drawable.about_appbar),
+            contentDescription = null,
+            tint = textColor.copy(alpha = inactiveAlpha),
+            modifier = Modifier.fillMaxSize(),
+        )
+        Icon(
+            painter = painterResource(id = R.drawable.about_appbar),
+            contentDescription = null,
+            tint = textColor,
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        val currentPositionMs = currentPositionProvider()
+                        val fillFraction =
+                            if (durationMs > 0L) {
+                                ((currentPositionMs - startTimeMs).toDouble() / durationMs.toDouble())
+                                    .toFloat()
+                                    .coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            }
+                        if (fillFraction > 0f) {
+                            clipRect(
+                                left = 0f,
+                                top = size.height * (1f - fillFraction),
+                                right = size.width,
+                                bottom = size.height,
+                            ) {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                    },
+        )
     }
 }

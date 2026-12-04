@@ -56,6 +56,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.navigation.NavController
 import app.kordex.LocalPlayerConnection
 import app.kordex.R
@@ -260,18 +262,87 @@ private fun VideoLyricsStudioContent(
     var previewPlaying by remember { mutableStateOf(false) }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
+    // ---- Audio-synced preview player ----
+    // input.audioSourceUri is exactly the value VideoLyricsViewModel's
+    // resolveAudioSource produced for this song — the same source the exporter
+    // uses. A dedicated ExoPlayer (mirroring how CanvasArtworkPlayer builds
+    // its own ExoPlayer in a composable) plays it in sync with the rendered
+    // frames below. Null (silent fallback) keeps the old free-running preview.
+    // Keyed on song + source: a song change builds a fresh player and the
+    // DisposableEffect below releases the previous one.
+    val previewPlayer =
+        remember(context, input.document.videoId, input.audioSourceUri) {
+            val source = input.audioSourceUri?.takeIf { it.isNotBlank() }
+            if (source == null) {
+                null
+            } else {
+                runCatching {
+                    ExoPlayer
+                        .Builder(context)
+                        .build()
+                        .apply {
+                            setMediaItem(videoLyricsPreviewMediaItem(source))
+                            prepare()
+                        }
+                }.getOrNull()
+            }
+        }
+    DisposableEffect(previewPlayer) {
+        onDispose { previewPlayer?.release() }
+    }
+
     LaunchedEffect(config.startMs, config.endMs) {
         if (scrubMs < config.startMs || scrubMs > config.endMs) {
             scrubMs = config.startMs + 1_200L
         }
     }
 
-    LaunchedEffect(previewPlaying, config.startMs, config.endMs) {
+    // Transport sync: pressing play seeks to the current preview position
+    // (scrubMs is absolute, i.e. clipStart + preview offset) and plays;
+    // pausing pauses the player, which freezes scrubMs because the position
+    // loop below stops advancing it. This also pauses preview audio when the
+    // export button flips previewPlaying to false.
+    LaunchedEffect(previewPlaying, previewPlayer) {
+        val player = previewPlayer ?: return@LaunchedEffect
+        if (previewPlaying) {
+            player.seekTo(scrubMs)
+            player.play()
+        } else {
+            player.pause()
+        }
+    }
+
+    // Position driver (~10fps, same cadence as before). With a player, the
+    // rendered frame position follows player.currentPosition and playback
+    // stops (paused + clamped) at the clip end instead of looping. Without a
+    // player, the previous silent free-running loop is kept verbatim.
+    LaunchedEffect(previewPlaying, previewPlayer, config.startMs, config.endMs) {
         if (!previewPlaying) return@LaunchedEffect
-        while (true) {
-            delay(100)
-            scrubMs =
-                if (scrubMs + 100L >= config.endMs) config.startMs else scrubMs + 100L
+        val player = previewPlayer
+        if (player == null) {
+            while (true) {
+                delay(100)
+                scrubMs =
+                    if (scrubMs + 100L >= config.endMs) config.startMs else scrubMs + 100L
+            }
+        } else {
+            while (true) {
+                delay(100)
+                val playerPositionMs = player.currentPosition
+                when {
+                    playerPositionMs >= config.endMs ||
+                        player.playbackState == Player.STATE_ENDED -> {
+                        scrubMs = config.endMs
+                        previewPlaying = false
+                        break
+                    }
+
+                    // Before the clip start the seek/prepare is still pending:
+                    // hold the last frame instead of jumping to position 0.
+                    playerPositionMs >= config.startMs -> scrubMs = playerPositionMs
+                    else -> Unit
+                }
+            }
         }
     }
 
@@ -387,7 +458,12 @@ private fun VideoLyricsStudioContent(
             Slider(
                 value = (scrubMs - config.startMs).toFloat() / 1000f,
                 onValueChange = { offsetSec ->
-                    scrubMs = config.startMs + (offsetSec * 1000f).toLong()
+                    val newScrubMs = config.startMs + (offsetSec * 1000f).toLong()
+                    scrubMs = newScrubMs
+                    // Keep the preview player at the scrubbed position (required
+                    // while paused so the frame and the audio stay in sync; while
+                    // playing it also prevents the position loop snapping back).
+                    previewPlayer?.seekTo(newScrubMs)
                 },
                 valueRange = 0f..(config.clipDurationMs / 1000f).coerceAtLeast(1f),
                 modifier = Modifier.weight(1f),

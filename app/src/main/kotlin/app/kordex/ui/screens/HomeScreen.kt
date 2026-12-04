@@ -77,6 +77,7 @@ import app.kordex.extensions.toMediaItem
 import app.kordex.playback.PlayerConnection
 import app.kordex.playback.queues.ListQueue
 import app.kordex.playback.queues.YouTubeQueue
+import app.kordex.streak.StreakCard
 import app.kordex.ui.component.ExpressivePullToRefreshBox
 import app.kordex.ui.component.LocalMenuState
 import app.kordex.ui.component.MenuState
@@ -379,6 +380,13 @@ private fun HomeContent(
                                 modifier = Modifier.animateItem(),
                             )
                         }
+                    }
+
+                    item(
+                        key = "home_streak",
+                        contentType = "streak_card",
+                    ) {
+                        StreakCard(modifier = Modifier.animateItem())
                     }
 
                     if (remoteQuickPicks?.items?.isNotEmpty() == true) {

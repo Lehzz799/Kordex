@@ -89,6 +89,8 @@ import app.kordex.constants.DynamicIslandLyricsOnExpandKey
 import app.kordex.constants.DynamicIslandOffsetXKey
 import app.kordex.constants.DynamicIslandOffsetYKey
 import app.kordex.constants.DynamicIslandScaleKey
+import app.kordex.constants.DynamicIslandTheme
+import app.kordex.constants.DynamicIslandThemeKey
 import app.kordex.constants.DynamicIslandTickerModeKey
 import app.kordex.constants.EdgeLightingEnabledKey
 import app.kordex.constants.EdgeQuickDrawerEnabledKey
@@ -150,6 +152,7 @@ fun KordexLabSettings(navController: NavController) {
     var offsetX by rememberPreference(DynamicIslandOffsetXKey, defaultValue = 0f)
     var offsetY by rememberPreference(DynamicIslandOffsetYKey, defaultValue = 14f)
     var islandScale by rememberPreference(DynamicIslandScaleKey, defaultValue = 1f)
+    var islandTheme by rememberEnumPreference(DynamicIslandThemeKey, defaultValue = DynamicIslandTheme.GLASS)
 
     var floatingLyricsEnabled by rememberPreference(FloatingLyricsEnabledKey, defaultValue = false)
     var floatingLyricsLocked by rememberPreference(FloatingLyricsLockedKey, defaultValue = false)
@@ -388,6 +391,40 @@ fun KordexLabSettings(navController: NavController) {
                     subtitle = "Perbesar pill untuk menampilkan 1 baris lirik real-time",
                     checked = lyricsOnExpand,
                     onCheckedChange = { lyricsOnExpand = it },
+                )
+                Text(
+                    text = "Tema Dynamic Island",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    listOf(
+                        DynamicIslandTheme.GLASS to "Glass",
+                        DynamicIslandTheme.SOLID_DARK to "Solid Dark",
+                        DynamicIslandTheme.COVER_TINT to "Cover Tint",
+                    ).forEach { (theme, label) ->
+                        FilterChip(
+                            selected = islandTheme == theme,
+                            onClick = { islandTheme = theme },
+                            label = { Text(label, maxLines = 1) },
+                        )
+                    }
+                }
+                Text(
+                    text =
+                        when (islandTheme) {
+                            DynamicIslandTheme.GLASS ->
+                                "Kaca putih transparan + teks tinta gelap biar tetap kebaca (default)"
+                            DynamicIslandTheme.SOLID_DARK ->
+                                "Pill nyaris hitam + teks putih, gaya island klasik Kordex"
+                            DynamicIslandTheme.COVER_TINT ->
+                                "Warna island ngikutin cover lagu yang lagi main; kalau cover nggak ada, balik ke Solid Dark"
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 LabSwitchRow(
                     icon = Icons.Rounded.GraphicEq,

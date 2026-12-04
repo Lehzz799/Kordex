@@ -23,10 +23,12 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
+import android.net.Uri
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
@@ -66,6 +68,35 @@ sealed interface VideoLyricsUiState {
     data class Failed(
         val message: String,
     ) : VideoLyricsUiState
+}
+
+/**
+ * Builds the studio-preview [MediaItem] from a value produced by
+ * [VideoLyricsViewModel.resolveAudioSource] (carried to the studio as
+ * [VideoLyricsSongInput.audioSourceUri], i.e. exactly the source the exporter
+ * receives). That resolver returns three different shapes, one per branch:
+ *  - local songs: the media id itself, already a `content://` / `file://` /
+ *    `android.resource://` URI string (see `isLocalMediaId`) — parse as-is;
+ *  - downloaded songs: `extractDownloadedAudio` returns `File.absolutePath`,
+ *    a plain filesystem path with no scheme — wrap it with [Uri.fromFile]
+ *    (`Uri.parse` would treat it as a relative URI and playback would fail);
+ *  - streamed songs: the direct `http(s)://` stream URL — parse as-is.
+ * This mirrors the exporter's own distinction in reverse: it hands
+ * content/file URIs to MediaExtractor via `Uri.parse` and everything else as
+ * a raw path/URL string.
+ */
+internal fun videoLyricsPreviewMediaItem(audioSourceUri: String): MediaItem {
+    val source = audioSourceUri.trim()
+    val uri =
+        if (source.startsWith("/")) {
+            Uri.fromFile(File(source))
+        } else {
+            Uri.parse(source)
+        }
+    return MediaItem
+        .Builder()
+        .setUri(uri)
+        .build()
 }
 
 @HiltViewModel

@@ -36,10 +36,12 @@ import app.kordex.db.entities.Artist
 import app.kordex.db.entities.ArtistEntity
 import app.kordex.db.entities.Event
 import app.kordex.db.entities.EventWithSong
+import app.kordex.db.entities.FavouriteLyricLineEntity
 import app.kordex.db.entities.FormatEntity
 import app.kordex.db.entities.LibraryTopMixEntity
 import app.kordex.db.entities.LibraryTopMixSongMap
 import app.kordex.db.entities.LikedSongDate
+import app.kordex.db.entities.ListenLaterEntity
 import app.kordex.db.entities.ListeningBySlot
 import app.kordex.db.entities.ListeningTotals
 import app.kordex.db.entities.LyricsEntity
@@ -2514,4 +2516,80 @@ interface DatabaseDao {
             addTagToPlaylist(playlistId, tagId)
         }
     }
+
+    /**
+     * Distinct local calendar days (ISO `yyyy-MM-dd`) that have at least one
+     * listen-history [Event], newest first. Used by the listening streak
+     * feature (app.kordex.streak).
+     *
+     * Day extraction: [Event.timestamp] is a [LocalDateTime] persisted by
+     * [Converters] as epoch millis of that wall-clock time read as UTC, so the
+     * UTC date of the stored value is exactly the local calendar day the play
+     * happened on — the same day `Event.timestamp.toLocalDate()` yields in
+     * Kotlin (cf. HistoryViewModel.groupEventsByDate). No 'localtime' shift is
+     * applied on purpose: it would double-shift the wall-clock value.
+     *
+     * An [Event] row only exists once a play passed the history duration
+     * threshold (MusicService.maybeRecordCurrentPlaybackHistory /
+     * onPlaybackStatsReady, default 30 s), so row presence is the genuine-play
+     * definition, identical to what History and Stats aggregate.
+     */
+    @Query(
+        """
+        SELECT DISTINCT date(timestamp / 1000, 'unixepoch') AS playDay
+        FROM event
+        ORDER BY playDay DESC
+        """,
+    )
+    fun streakPlayDays(): Flow<List<String>>
+
+    // ── Favourite lyric lines ("Baris Lirik Favorit") ──────────────────
+    // A pin is unique per (songId, lineStartMs) — enforced by the entity's
+    // unique index — so REPLACE on insert keeps toggling idempotent.
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertFavouriteLyricLine(line: FavouriteLyricLineEntity)
+
+    @Query("SELECT * FROM favourite_lyric_lines ORDER BY createdAt DESC")
+    fun favouriteLyricLines(): Flow<List<FavouriteLyricLineEntity>>
+
+    @Query("SELECT * FROM favourite_lyric_lines WHERE songId = :songId ORDER BY lineStartMs ASC")
+    fun favouriteLyricLinesForSong(songId: String): Flow<List<FavouriteLyricLineEntity>>
+
+    @Query("DELETE FROM favourite_lyric_lines WHERE id = :id")
+    suspend fun deleteFavouriteLyricLineById(id: Long)
+
+    @Query("DELETE FROM favourite_lyric_lines WHERE songId = :songId AND lineStartMs = :lineStartMs")
+    suspend fun deleteFavouriteLyricLine(
+        songId: String,
+        lineStartMs: Long,
+    )
+
+    @Query(
+        "SELECT COUNT(*) > 0 FROM favourite_lyric_lines WHERE songId = :songId AND lineStartMs = :lineStartMs",
+    )
+    fun isFavouriteLyricLinePinned(
+        songId: String,
+        lineStartMs: Long,
+    ): Flow<Boolean>
+
+    // ── Listen later ("Dengerin Nanti") ─────────────────────────────────
+    // songId is the entity's primary key, so REPLACE on insert makes
+    // re-adding an already listed song refresh its addedAt — the song
+    // moves to the top of the list instead of duplicating.
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertListenLater(entry: ListenLaterEntity)
+
+    @Query("SELECT * FROM listen_later ORDER BY addedAt DESC")
+    fun listenLaterEntries(): Flow<List<ListenLaterEntity>>
+
+    @Query("DELETE FROM listen_later WHERE songId = :songId")
+    suspend fun deleteListenLater(songId: String)
+
+    @Query("DELETE FROM listen_later")
+    suspend fun clearListenLater()
+
+    @Query("SELECT COUNT(*) > 0 FROM listen_later WHERE songId = :songId")
+    fun isInListenLater(songId: String): Flow<Boolean>
 }

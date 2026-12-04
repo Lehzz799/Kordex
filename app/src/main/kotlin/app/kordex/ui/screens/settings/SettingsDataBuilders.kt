@@ -69,6 +69,15 @@ fun buildSettingsContent(
             accentColor = MaterialTheme.colorScheme.primary,
             onClick = { navController.navigate("settings/kordex_lab") },
         )
+    val musicAlarm =
+        SettingsItem(
+            key = "music_alarm",
+            icon = painterResource(R.drawable.timer),
+            title = "Alarm Lagu",
+            subtitle = "Bangun dengan lagu favoritmu",
+            accentColor = MaterialTheme.colorScheme.tertiary,
+            onClick = { navController.navigate("settings/music_alarm") },
+        )
     val playback =
         SettingsItem(
             key = "playback",
@@ -299,7 +308,7 @@ fun buildSettingsContent(
                 SettingsGroup(
                     key = "player_content",
                     title = stringResource(R.string.settings_section_player_content),
-                    items = listOf(kordexLab, canvas, content, mediaNotification, behavior),
+                    items = listOf(kordexLab, musicAlarm, canvas, content, mediaNotification, behavior),
                 ),
             )
             add(

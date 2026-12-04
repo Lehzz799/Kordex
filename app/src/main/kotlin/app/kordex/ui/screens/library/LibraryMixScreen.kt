@@ -96,6 +96,8 @@ import app.kordex.db.entities.Artist
 import app.kordex.db.entities.Playlist
 import app.kordex.extensions.toMediaItem
 import app.kordex.extensions.togglePlayPause
+import app.kordex.favouritelyrics.FavouriteLyricsRoute
+import app.kordex.listenlater.ListenLaterRoute
 import app.kordex.playback.queues.ListQueue
 import app.kordex.playback.queues.LocalAlbumRadio
 import app.kordex.spotify.SpotifyLibraryViewModel
@@ -239,6 +241,8 @@ fun LibraryMixScreen(
                         onOpenCached = { navController.navigate("cache_playlist/cached") },
                         onOpenLocal = { navController.navigate("local_songs") },
                         onOpenTop = { navController.navigate("top_playlist/$topSize") },
+                        onOpenFavouriteLyrics = { navController.navigate(FavouriteLyricsRoute) },
+                        onOpenListenLater = { navController.navigate(ListenLaterRoute) },
                         modifier = Modifier.padding(horizontal = LibraryContentHorizontalPadding),
                     )
                 }
@@ -473,6 +477,8 @@ private fun LibraryQuickAccessBento(
     onOpenCached: () -> Unit,
     onOpenLocal: () -> Unit,
     onOpenTop: () -> Unit,
+    onOpenFavouriteLyrics: () -> Unit,
+    onOpenListenLater: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val heartShape = MaterialShapes.Heart.toShape()
@@ -534,6 +540,27 @@ private fun LibraryQuickAccessBento(
                 iconRes = R.drawable.trending_up,
                 accent = MaterialTheme.colorScheme.tertiary,
                 onClick = onOpenTop,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            QuickAccessTile(
+                title = "Baris Lirik Favorit",
+                subtitle = "Baris lirik yang dipin",
+                iconRes = R.drawable.bookmark_filled,
+                accent = MaterialTheme.colorScheme.primary,
+                onClick = onOpenFavouriteLyrics,
+                modifier = Modifier.weight(1f),
+            )
+            QuickAccessTile(
+                title = "Dengerin Nanti",
+                subtitle = "Lagu buat didengerin nanti",
+                iconRes = R.drawable.history,
+                accent = MaterialTheme.colorScheme.secondary,
+                onClick = onOpenListenLater,
                 modifier = Modifier.weight(1f),
             )
         }

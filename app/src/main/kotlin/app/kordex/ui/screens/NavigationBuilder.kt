@@ -26,6 +26,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import app.kordex.BuildConfig
+import app.kordex.favouritelyrics.FavouriteLyricsRoute
+import app.kordex.favouritelyrics.FavouriteLyricsScreen
+import app.kordex.listenlater.ListenLaterRoute
+import app.kordex.listenlater.ListenLaterScreen
 import app.kordex.updates.AppUpdateRelease
 import app.kordex.musicrecognition.MusicRecognitionRoute
 import app.kordex.musicrecognition.MusicRecognitionDetailsRoute
@@ -70,6 +74,7 @@ import app.kordex.ui.screens.settings.DiscordSettings
 import app.kordex.ui.screens.settings.HiddenPlaylistsScreen
 import app.kordex.ui.screens.settings.IntegrationScreen
 import app.kordex.ui.screens.settings.InternetSettings
+import app.kordex.alarm.MusicAlarmSettings
 import app.kordex.ui.screens.settings.KordexLabSettings
 import app.kordex.ui.screens.settings.LastFMSettings
 import app.kordex.ui.screens.settings.LocalSongSettings
@@ -133,6 +138,12 @@ fun NavGraphBuilder.navigationBuilder(
     }
     composable("history") {
         HistoryScreen(navController)
+    }
+    composable(FavouriteLyricsRoute) {
+        FavouriteLyricsScreen(navController)
+    }
+    composable(ListenLaterRoute) {
+        ListenLaterScreen(navController)
     }
     composable("stats") {
         StatsScreen(navController)
@@ -422,6 +433,9 @@ fun NavGraphBuilder.navigationBuilder(
     }
     composable("settings/kordex_lab") {
         KordexLabSettings(navController)
+    }
+    composable("settings/music_alarm") {
+        MusicAlarmSettings(navController)
     }
     composable("settings/appearance/aod_customized") {
         AodCustomizedScreen(navController)

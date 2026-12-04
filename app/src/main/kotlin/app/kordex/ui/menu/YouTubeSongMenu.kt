@@ -55,6 +55,7 @@ import app.kordex.constants.ExternalDownloaderEnabledKey
 import app.kordex.constants.ExternalDownloaderPackageKey
 import app.kordex.constants.ListItemHeight
 import app.kordex.constants.SpeedDialSongIdsKey
+import app.kordex.db.entities.ListenLaterEntity
 import app.kordex.extensions.toMediaItem
 import app.kordex.innertube.models.SongItem
 import app.kordex.models.MediaMetadata
@@ -231,6 +232,7 @@ fun YouTubeSongMenu(
         }
     val isLiked = librarySong?.song?.liked == true
     val inLibrary = librarySong?.song?.inLibrary != null
+    val isInListenLater by database.isInListenLater(song.id).collectAsState(initial = false)
 
     val toggleLike: () -> Unit = {
         coroutineScope.launch(Dispatchers.IO) {
@@ -393,6 +395,30 @@ fun YouTubeSongMenu(
                             withContext(Dispatchers.Main) {
                                 Toast.makeText(context, R.string.error_unknown, Toast.LENGTH_SHORT).show()
                             }
+                        }
+                    }
+                },
+            )
+            action(
+                title = if (isInListenLater) "Hapus dari Dengerin Nanti" else "Dengerin Nanti",
+                icon = R.drawable.history,
+                tone = if (isInListenLater) MenuRowTone.Active else MenuRowTone.Neutral,
+                onClick = {
+                    onDismiss()
+                    coroutineScope.launch(Dispatchers.IO) {
+                        if (isInListenLater) {
+                            database.deleteListenLater(song.id)
+                        } else {
+                            database.insertListenLater(
+                                ListenLaterEntity(
+                                    songId = song.id,
+                                    title = song.title,
+                                    artist = song.artists.joinToString { it.name },
+                                    thumbnailUrl = song.thumbnail,
+                                    duration = song.duration ?: -1,
+                                    isLocal = false,
+                                ),
+                            )
                         }
                     }
                 },

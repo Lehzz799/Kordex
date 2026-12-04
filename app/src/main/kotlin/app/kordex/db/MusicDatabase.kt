@@ -34,9 +34,11 @@ import app.kordex.db.entities.AlbumArtistMap
 import app.kordex.db.entities.AlbumEntity
 import app.kordex.db.entities.ArtistEntity
 import app.kordex.db.entities.Event
+import app.kordex.db.entities.FavouriteLyricLineEntity
 import app.kordex.db.entities.FormatEntity
 import app.kordex.db.entities.LibraryTopMixEntity
 import app.kordex.db.entities.LibraryTopMixSongMap
+import app.kordex.db.entities.ListenLaterEntity
 import app.kordex.db.entities.LyricsEntity
 import app.kordex.db.entities.LyricsSyncOffsetEntity
 import app.kordex.db.entities.LocalMusicAlias
@@ -66,7 +68,7 @@ import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 
 private const val TAG = "MusicDatabase"
-private const val CURRENT_VERSION = 41
+private const val CURRENT_VERSION = 43
 
 class MusicDatabase(
     private val delegate: InternalDatabase,
@@ -144,6 +146,8 @@ class MusicDatabase(
         LibraryTopMixEntity::class,
         LibraryTopMixSongMap::class,
         LyricsSyncOffsetEntity::class,
+        FavouriteLyricLineEntity::class,
+        ListenLaterEntity::class,
     ],
     views = [
         LibrarySongArtistMap::class,
@@ -174,6 +178,8 @@ class MusicDatabase(
         AutoMigration(from = 19, to = 20, spec = Migration19To20::class),
         AutoMigration(from = 20, to = 21, spec = Migration20To21::class),
         AutoMigration(from = 21, to = 22),
+        AutoMigration(from = 41, to = 42),
+        AutoMigration(from = 42, to = 43),
     ],
 )
 @TypeConverters(Converters::class)

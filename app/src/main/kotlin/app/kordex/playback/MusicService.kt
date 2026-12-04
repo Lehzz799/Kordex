@@ -674,6 +674,14 @@ class MusicService :
     private var crossfadeSuppressedMediaId: String? = null
     private var crossfadeHandler: CrossfadeHandler? = null
 
+    // A-B Loop (Item 8, see playback/ABLoop.kt): poll job that seeks back to A
+    // once playback reaches B. Started/stopped from ABLoopStateHolder.state.
+    private var abLoopJob: Job? = null
+
+    // Whether the observer may currently enforce the loop; see startABLoopObserver.
+    @Volatile
+    private var abLoopArmed: Boolean = false
+
     private data class CrossfadeConfig(
         val enabled: Boolean,
         val durationSeconds: Float,
@@ -1338,6 +1346,7 @@ class MusicService :
                 onAbandoned = ::onCrossfadeAbandoned,
             )
         sponsorBlockPlaybackController.attach(player, scope)
+        setupABLoop()
         playerInitialized.value = true
         observePlaybackPreloadConfiguration()
             .collect(scope) { configuration ->
@@ -2903,6 +2912,99 @@ class MusicService :
                 }
                 audiblePlaybackRecoveryJob = null
             }
+    }
+
+    /**
+     * A-B Loop wiring (Item 8, state/persistence in playback/ABLoop.kt).
+     *
+     * Two collectors, both following the service's `Flow.collect(scope)` idiom:
+     *  - On every track change, the in-memory points are replaced with the
+     *    pair persisted for the new song (or cleared when it has none), so a
+     *    loop never leaks into the next song but returns when its song does.
+     *  - Whenever the shared state becomes active/inactive, the enforcement
+     *    poll below is started/stopped.
+     */
+    private fun setupABLoop() {
+        currentMediaMetadata
+            .distinctUntilChangedBy { it?.id }
+            .collect(scope) { mediaMetadata ->
+                val songId = mediaMetadata?.id?.trim()?.takeIf { it.isNotEmpty() }
+                val stored = songId?.let { ABLoopStore.load(this@MusicService, it) }
+                ABLoopStateHolder.setForSong(
+                    songId = songId,
+                    pointAMs = stored?.first,
+                    pointBMs = stored?.second,
+                )
+            }
+        ABLoopStateHolder.state.collect(scope) { state ->
+            if (state.isActive) {
+                startABLoopObserver()
+            } else {
+                stopABLoopObserver()
+            }
+        }
+    }
+
+    /**
+     * Lightweight position poll (250 ms, the same pattern as
+     * SponsorBlockPlaybackController's monitor loop): while playing, when the
+     * position reaches B, seek back to A.
+     *
+     * Seek-fight rule: enforcement is "armed" only while playback is
+     * travelling through the loop range. Concretely:
+     *  - The observer starts armed when the current position is at or before
+     *    B — the normal flow, since B is set from the current position, so
+     *    playback crossing B right after setting it loops immediately.
+     *  - Observing the position inside [A, B) (re)arms it.
+     *  - A manual seek landing at/after B disarms it (see the
+     *    onPositionDiscontinuity hook): the user deliberately left the range,
+     *    so the loop must NOT yank playback back. It re-arms only when the
+     *    position is observed inside the range again (e.g. seeking back in).
+     *  - Seeking to before A needs no special case: playback plays into the
+     *    range, re-arms, and loops at B as usual.
+     *  - Our own seekTo(A) lands inside the range, so looping is continuous.
+     */
+    private fun startABLoopObserver() {
+        if (abLoopJob?.isActive == true) return
+        val initialState = ABLoopStateHolder.state.value
+        val initialB = initialState.pointBMs
+        abLoopArmed =
+            initialState.isActive && initialB != null &&
+            player.currentPosition.coerceAtLeast(0L) <= initialB
+        abLoopJob =
+            scope.launch {
+                while (isActive) {
+                    val state = ABLoopStateHolder.state.value
+                    val pointA = state.pointAMs
+                    val pointB = state.pointBMs
+                    if (!state.isActive || pointA == null || pointB == null) break
+                    // Points belong to one song; if the player moved on before
+                    // the track-change collector refreshed the state, stop
+                    // rather than enforce another song's points.
+                    val currentSongId = player.currentMediaItem?.mediaId?.trim()
+                    if (state.songId != null && currentSongId != null && state.songId != currentSongId) break
+                    if (player.isPlaying && player.playbackState == Player.STATE_READY) {
+                        val positionMs = player.currentPosition.coerceAtLeast(0L)
+                        when {
+                            positionMs >= pointB -> {
+                                if (abLoopArmed) {
+                                    player.seekTo(pointA)
+                                }
+                            }
+
+                            positionMs >= pointA -> abLoopArmed = true
+                            else -> Unit // before A: not armed yet, playback will enter the range
+                        }
+                    }
+                    delay(AB_LOOP_POLL_INTERVAL_MS)
+                }
+            }
+    }
+
+    private fun stopABLoopObserver() {
+        abLoopJob?.cancel()
+        abLoopJob = null
+        abLoopArmed = false
     }
 
     fun pauseFromSleepTimer() {
@@ -7603,6 +7705,16 @@ class MusicService :
             reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
         if (isSeekDiscontinuity) {
             crossfadeHandler?.finishFade()
+            // A-B Loop: a manual seek landing at/after B means the user left
+            // the loop range on purpose — disarm so the observer does not
+            // pull playback back to A. Landing inside [A, B) (including our
+            // own seekTo(A) when looping) keeps/sets the armed state.
+            val abState = ABLoopStateHolder.state.value
+            val abA = abState.pointAMs
+            val abB = abState.pointBMs
+            if (abState.isActive && abA != null && abB != null) {
+                abLoopArmed = newPosition.positionMs in abA until abB
+            }
         }
         scheduleCrossfade()
     }
@@ -8955,6 +9067,7 @@ class MusicService :
             force = true,
         )
         super.onDestroy()
+        stopABLoopObserver()
         playbackErrorRecoveryJob?.cancel()
         kordexSyncJob?.cancel()
         bluetoothFadeInJob?.cancel()
@@ -9490,6 +9603,7 @@ class MusicService :
         const val SPOTIFY_LIKED = "spotify_liked"
 
         private const val TAG = "MusicService"
+        private const val AB_LOOP_POLL_INTERVAL_MS = 250L
         private const val AUDIO_EFFECT_INITIALIZATION_MAX_ATTEMPTS = 4
         private const val AUDIO_EFFECT_INITIALIZATION_RETRY_DELAY_MS = 250L
         private const val DISCORD_SYNC_TAG = "DiscordSync"
