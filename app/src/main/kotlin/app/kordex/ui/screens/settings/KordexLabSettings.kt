@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -94,6 +95,7 @@ import app.kordex.constants.EdgeQuickDrawerEnabledKey
 import app.kordex.constants.FlipToPauseEnabledKey
 import app.kordex.constants.FloatingLyricsEnabledKey
 import app.kordex.constants.FloatingLyricsLockedKey
+import app.kordex.constants.LockScreenLyricsEnabledKey
 import app.kordex.constants.MeshGradientBgEnabledKey
 import app.kordex.constants.PlayerArtStyle
 import app.kordex.constants.PlayerArtStyleKey
@@ -151,6 +153,7 @@ fun KordexLabSettings(navController: NavController) {
 
     var floatingLyricsEnabled by rememberPreference(FloatingLyricsEnabledKey, defaultValue = false)
     var floatingLyricsLocked by rememberPreference(FloatingLyricsLockedKey, defaultValue = false)
+    var lockScreenLyricsEnabled by rememberPreference(LockScreenLyricsEnabledKey, defaultValue = false)
     var edgeLightingEnabled by rememberPreference(EdgeLightingEnabledKey, defaultValue = false)
     var edgeDrawerEnabled by rememberPreference(EdgeQuickDrawerEnabledKey, defaultValue = false)
 
@@ -407,6 +410,14 @@ fun KordexLabSettings(navController: NavController) {
                     subtitle = "Sentuhan tembus ke layar belakang ketika terkunci",
                     checked = floatingLyricsLocked,
                     onCheckedChange = { floatingLyricsLocked = it },
+                )
+                LabSwitchRow(
+                    icon = Icons.Rounded.Lock,
+                    title = "Lirik di Layar Kunci",
+                    subtitle = "Lirik tersinkron per kata tampil full-screen pas layar kekunci",
+                    checked = lockScreenLyricsEnabled,
+                    onCheckedChange = { lockScreenLyricsEnabled = it },
+                    testTag = "switch_lock_screen_lyrics",
                 )
                 LabSwitchRow(
                     icon = Icons.Rounded.AutoAwesome,

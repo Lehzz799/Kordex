@@ -254,6 +254,8 @@ import app.kordex.models.MediaMetadata
 import app.kordex.overlay.KordexOverlayService
 import app.kordex.overlay.KordexOverlayStateHolder
 import app.kordex.overlay.OverlayQueueItem
+import app.kordex.videolyrics.BetterLyricsAdapter
+import app.kordex.videolyrics.BetterLyricsAdapter.toVideoLyricsDocument
 import app.kordex.modules.ModuleAudioSelection
 import app.kordex.modules.ModuleDiagnostics
 import app.kordex.modules.ModuleDownloadRepository
@@ -9301,6 +9303,26 @@ class MusicService :
                             }.getOrDefault(emptyList())
                         }
                     }
+                // Publish the word-timed document for the lock-screen lyrics overlay.
+                // Same raw payload, parsed through the BetterLyrics adapter the Video
+                // Lyrics studio uses, so per-word timings match Now Playing exactly.
+                val overlayDocument =
+                    if (raw.isBlank() || lyricsEntity == null) {
+                        null
+                    } else {
+                        withContext(Dispatchers.Default) {
+                            runCatching {
+                                val songEntity = database.getSongByIdBlocking(lyricsEntity.id)
+                                BetterLyricsAdapter.toBetterLyricsModel(raw)?.toVideoLyricsDocument(
+                                    videoId = lyricsEntity.id,
+                                    title = songEntity?.song?.title.orEmpty(),
+                                    artist = songEntity?.artists?.joinToString { it.name }.orEmpty(),
+                                    providerName = lyricsEntity.provider,
+                                )
+                            }.getOrNull()
+                        }
+                    }
+                KordexOverlayStateHolder.updateLyricsDocument(overlayDocument)
                 lastPublishedLyricPair = "" to ""
                 syncActiveLyricLine()
             }

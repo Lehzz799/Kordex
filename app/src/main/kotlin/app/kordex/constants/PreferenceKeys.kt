@@ -1058,6 +1058,7 @@ val DynamicIslandProgressKey = booleanKey("kordex_dynamic_island_progress")
 
 val FloatingLyricsEnabledKey = booleanKey("kordex_floating_lyrics_enabled")
 val FloatingLyricsLockedKey = booleanKey("kordex_floating_lyrics_locked")
+val LockScreenLyricsEnabledKey = booleanKey("kordex_lock_screen_lyrics_enabled")
 val EdgeLightingEnabledKey = booleanKey("kordex_edge_lighting_enabled")
 val EdgeQuickDrawerEnabledKey = booleanKey("kordex_edge_quick_drawer_enabled")
 

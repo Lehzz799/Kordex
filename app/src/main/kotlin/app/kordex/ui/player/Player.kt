@@ -312,6 +312,13 @@ internal fun rememberDeviceMusicVolumeController(): DeviceMusicVolumeController 
     return controller
 }
 
+// Jane (2026-12-04): the Now Playing DEFAULT background (animated mesh gradient
+// over a near-black base, or the theme surface) sat too close to the title/artist
+// text colour, so the text washed out. The default background is now a flat soft
+// ice blue — light but not bright — with a dark slate foreground for contrast.
+private val NowPlayingIceBlue = Color(0xFFD7ECF7)
+private val NowPlayingInk = Color(0xFF152630)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BottomSheetPlayer(
@@ -764,7 +771,13 @@ fun BottomSheetPlayer(
             Color.White
         } else {
             when (playerBackground) {
-                PlayerBackgroundStyle.DEFAULT -> MaterialTheme.colorScheme.onBackground
+                // V5 keeps its own primaryContainer backdrop, so it keeps the old ink.
+                PlayerBackgroundStyle.DEFAULT ->
+                    if (playerDesignStyle == PlayerDesignStyle.V5) {
+                        MaterialTheme.colorScheme.onBackground
+                    } else {
+                        NowPlayingInk
+                    }
                 PlayerBackgroundStyle.BLUR -> Color.White
                 PlayerBackgroundStyle.GRADIENT -> Color.White
                 PlayerBackgroundStyle.COLORING -> Color.White
@@ -784,7 +797,12 @@ fun BottomSheetPlayer(
             Color.Black
         } else {
             when (playerBackground) {
-                PlayerBackgroundStyle.DEFAULT -> MaterialTheme.colorScheme.surface
+                PlayerBackgroundStyle.DEFAULT ->
+                    if (playerDesignStyle == PlayerDesignStyle.V5) {
+                        MaterialTheme.colorScheme.surface
+                    } else {
+                        NowPlayingIceBlue
+                    }
                 PlayerBackgroundStyle.BLUR -> Color.Black
                 PlayerBackgroundStyle.GRADIENT -> Color.Black
                 PlayerBackgroundStyle.COLORING -> Color.Black
@@ -1401,10 +1419,15 @@ fun BottomSheetPlayer(
             playerDesignStyle != PlayerDesignStyle.V10 &&
             playerDesignStyle != PlayerDesignStyle.V11
         ) {
-            if (meshGradientBgEnabled && playerBackground == PlayerBackgroundStyle.DEFAULT) {
-                KordexMeshGradientBackground(
-                    accentPrimary = gradientColors.firstOrNull() ?: MaterialTheme.colorScheme.primary,
-                    accentSecondary = gradientColors.getOrNull(1) ?: MaterialTheme.colorScheme.secondary,
+            if (playerBackground == PlayerBackgroundStyle.DEFAULT) {
+                // Flat soft ice blue (Jane, 2026-12-04) — replaces the animated mesh
+                // gradient whose dark base clashed with the title/artist text colour.
+                // The MeshGradientBgEnabledKey toggle no longer affects this style.
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .background(NowPlayingIceBlue),
                 )
             } else {
                 PlayerBackground(

@@ -5,12 +5,16 @@
 
 package app.kordex.overlay
 
+import android.app.KeyguardManager
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
@@ -56,6 +60,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +68,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -75,8 +81,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.edit
@@ -98,6 +109,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -115,7 +127,10 @@ import app.kordex.constants.EdgeLightingEnabledKey
 import app.kordex.constants.EdgeQuickDrawerEnabledKey
 import app.kordex.constants.FloatingLyricsEnabledKey
 import app.kordex.constants.FloatingLyricsLockedKey
+import app.kordex.constants.LockScreenLyricsEnabledKey
 import app.kordex.playback.MusicService
+import app.kordex.videolyrics.LyricLine
+import app.kordex.videolyrics.LyricWord
 import app.kordex.ui.component.AudioVisualizerBars
 import app.kordex.utils.dataStore
 import kotlin.math.roundToInt
@@ -130,6 +145,7 @@ private data class OverlayPrefsSnapshot(
     val showProgress: Boolean = true,
     val floatingLyricsEnabled: Boolean = false,
     val floatingLyricsLocked: Boolean = false,
+    val lockScreenLyricsEnabled: Boolean = false,
     val edgeLightingEnabled: Boolean = false,
     val edgeQuickDrawerEnabled: Boolean = false,
 )
@@ -164,6 +180,28 @@ class KordexOverlayService :
     private var edgeDrawerView: ComposeView? = null
     private var edgeDrawerParams: WindowManager.LayoutParams? = null
 
+    private var lockLyricsView: ComposeView? = null
+
+    private var keyguardManager: KeyguardManager? = null
+    private val lockStateFlow = MutableStateFlow(false)
+
+    private val lockStateReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?,
+            ) {
+                when (intent?.action) {
+                    Intent.ACTION_USER_PRESENT -> lockStateFlow.value = false
+                    Intent.ACTION_SCREEN_OFF, Intent.ACTION_SCREEN_ON -> refreshLockState()
+                }
+            }
+        }
+
+    private fun refreshLockState() {
+        lockStateFlow.value = keyguardManager?.isKeyguardLocked == true
+    }
+
     private var stateJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -175,6 +213,20 @@ class KordexOverlayService :
         lifecycleRegistry.currentState = Lifecycle.State.STARTED
         lifecycleRegistry.currentState = Lifecycle.State.RESUMED
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
+        keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        refreshLockState()
+        val lockIntentFilter =
+            IntentFilter().apply {
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(lockStateReceiver, lockIntentFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(lockStateReceiver, lockIntentFilter)
+        }
 
         stateJob =
             serviceScope.launch {
@@ -191,16 +243,17 @@ class KordexOverlayService :
                                 showProgress = prefs[DynamicIslandProgressKey] ?: true,
                                 floatingLyricsEnabled = prefs[FloatingLyricsEnabledKey] ?: false,
                                 floatingLyricsLocked = prefs[FloatingLyricsLockedKey] ?: false,
+                                lockScreenLyricsEnabled = prefs[LockScreenLyricsEnabledKey] ?: false,
                                 edgeLightingEnabled = prefs[EdgeLightingEnabledKey] ?: false,
                                 edgeQuickDrawerEnabled = prefs[EdgeQuickDrawerEnabledKey] ?: false,
                             )
                     }
                 }
 
-                combine(KordexOverlayStateHolder.state, prefsFlow) { snapshot, prefs ->
-                    snapshot to prefs
-                }.collectLatest { (snapshot, prefs) ->
-                    reconcileWindows(snapshot, prefs)
+                combine(KordexOverlayStateHolder.state, prefsFlow, lockStateFlow) { snapshot, prefs, deviceLocked ->
+                    Triple(snapshot, prefs, deviceLocked)
+                }.collectLatest { (snapshot, prefs, deviceLocked) ->
+                    reconcileWindows(snapshot, prefs, deviceLocked)
                 }
             }
     }
@@ -230,10 +283,52 @@ class KordexOverlayService :
     private fun reconcileWindows(
         snapshot: KordexOverlaySnapshot,
         prefs: OverlayPrefsSnapshot,
+        deviceLocked: Boolean,
     ) {
         val canDraw = Settings.canDrawOverlays(this)
+
+        // 0. Lock Screen Lyrics — full-screen takeover, ONLY while the keyguard is
+        // locked and music is playing. While it is up, every other overlay stays
+        // down (their show conditions below all include !showLockLyrics via
+        // allowExternal), so it never fights the Dynamic Island.
+        val showLockLyrics =
+            canDraw &&
+                prefs.lockScreenLyricsEnabled &&
+                snapshot.hasActiveMedia &&
+                snapshot.isPlaying &&
+                deviceLocked
+        if (showLockLyrics) {
+            if (lockLyricsView == null) {
+                val params =
+                    WindowManager.LayoutParams(
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        overlayWindowType(),
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
+                        PixelFormat.TRANSLUCENT,
+                    )
+                val view =
+                    createComposeWindow().apply {
+                        setContent {
+                            val currentSnap by KordexOverlayStateHolder.state.collectAsStateWithLifecycle()
+                            LockScreenLyricsContent(snapshot = currentSnap)
+                        }
+                    }
+                runCatching {
+                    windowManager.addView(view, params)
+                    lockLyricsView = view
+                }
+            }
+        } else {
+            removeViewSafely(lockLyricsView)
+            lockLyricsView = null
+        }
+
         // Strict rule: overlays ONLY outside Kordex (!isAppInForeground)
-        val allowExternal = canDraw && !snapshot.isAppInForeground && snapshot.hasActiveMedia
+        val allowExternal = canDraw && !snapshot.isAppInForeground && snapshot.hasActiveMedia && !showLockLyrics
 
         // 1. Dynamic Island Pro
         val showIsland = allowExternal && prefs.dynamicIslandEnabled
@@ -459,14 +554,17 @@ class KordexOverlayService :
 
     override fun onDestroy() {
         stateJob?.cancel()
+        runCatching { unregisterReceiver(lockStateReceiver) }
         removeViewSafely(islandView)
         removeViewSafely(lyricsView)
         removeViewSafely(edgeLightingView)
         removeViewSafely(edgeDrawerView)
+        removeViewSafely(lockLyricsView)
         islandView = null
         lyricsView = null
         edgeLightingView = null
         edgeDrawerView = null
+        lockLyricsView = null
         serviceScope.cancel()
         lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         store.clear()
@@ -989,6 +1087,243 @@ private fun EdgeQuickDrawerOverlayContent(
                 tint = Color.White,
                 modifier = Modifier.size(16.dp),
             )
+        }
+    }
+}
+
+/**
+ * Interpolates the playback position between the event-driven snapshot updates:
+ * the holder's positionMs only changes on player events, so while playing we
+ * advance it locally from the last anchor (re-anchored on every snapshot change).
+ */
+@Composable
+private fun rememberEstimatedPositionMs(snapshot: KordexOverlaySnapshot): Long {
+    var anchorPosition by remember { mutableStateOf(snapshot.positionMs) }
+    var anchorTime by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(snapshot.positionMs, snapshot.mediaId, snapshot.isPlaying) {
+        anchorPosition = snapshot.positionMs
+        anchorTime = SystemClock.elapsedRealtime()
+    }
+    var now by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(snapshot.isPlaying, snapshot.mediaId) {
+        while (snapshot.isPlaying) {
+            now = SystemClock.elapsedRealtime()
+            delay(100)
+        }
+    }
+    val estimated =
+        if (snapshot.isPlaying) anchorPosition + (now - anchorTime) else anchorPosition
+    val duration = snapshot.durationMs
+    return if (duration > 0L) estimated.coerceIn(0L, duration) else estimated.coerceAtLeast(0L)
+}
+
+/**
+ * Full-screen lock-screen lyrics: blurred artwork backdrop under a dark scrim,
+ * title/artist, and the active lyric line with per-word highlight (BetterLyrics
+ * word timings published by MusicService through the overlay state holder).
+ * Falls back to the plain current/next line pair when no timed document exists.
+ */
+@Composable
+private fun LockScreenLyricsContent(snapshot: KordexOverlaySnapshot) {
+    val positionMs = rememberEstimatedPositionMs(snapshot)
+    val document = snapshot.lyricsDocument?.takeIf { it.videoId == snapshot.mediaId }
+    val lines = document?.lines.orEmpty()
+    val activeIndex =
+        if (lines.isEmpty()) {
+            -1
+        } else {
+            lines.indexOfLast { it.startMs <= positionMs }
+        }
+
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xFF04070C)),
+    ) {
+        if (!snapshot.artworkUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = snapshot.artworkUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .blur(36.dp),
+            )
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.58f)),
+            )
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 28.dp, vertical = 56.dp),
+        ) {
+            Spacer(modifier = Modifier.weight(1f))
+
+            IslandArtworkThumb(url = snapshot.artworkUrl, sizeDp = 88, rounded = true)
+            Spacer(modifier = Modifier.height(18.dp))
+            Text(
+                text = snapshot.trackTitle,
+                color = Color.White,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (snapshot.artist.isNotBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = snapshot.artist,
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(36.dp))
+
+            if (lines.isNotEmpty()) {
+                val prevLine = if (activeIndex > 0) lines[activeIndex - 1] else null
+                val currentLine =
+                    when {
+                        activeIndex >= 0 -> lines[activeIndex]
+                        else -> lines.firstOrNull()
+                    }
+                val nextLine =
+                    when {
+                        activeIndex >= 0 -> lines.getOrNull(activeIndex + 1)
+                        else -> lines.getOrNull(1)
+                    }
+
+                if (prevLine != null) {
+                    Text(
+                        text = prevLine.text,
+                        color = Color.White.copy(alpha = 0.38f),
+                        fontSize = 16.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                }
+                if (currentLine != null) {
+                    Text(
+                        text = buildLockLyricLine(currentLine, if (activeIndex >= 0) positionMs else 0L),
+                        fontSize = 25.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (nextLine != null) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = nextLine.text,
+                        color = Color.White.copy(alpha = 0.38f),
+                        fontSize = 16.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                if (snapshot.currentLyricLine.isNotBlank()) {
+                    Text(
+                        text = snapshot.currentLyricLine,
+                        color = Color.White,
+                        fontSize = 25.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (snapshot.nextLyricLine.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = snapshot.nextLyricLine,
+                        color = Color.White.copy(alpha = 0.38f),
+                        fontSize = 16.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+/**
+ * Builds the active line with per-word highlighting: sung words full white, the
+ * word currently being sung in the island's soft blue, upcoming words dimmed.
+ * Word spans are located sequentially in the original line text (same approach
+ * as the Video Lyrics renderer), so spacing/punctuation is preserved exactly.
+ * Lines without word timings degrade to whole-line highlighting.
+ */
+private fun buildLockLyricLine(
+    line: LyricLine,
+    positionMs: Long,
+): AnnotatedString {
+    val sungStyle = SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)
+    val currentStyle = SpanStyle(color = PillSoftBlue, fontWeight = FontWeight.Bold)
+    val upcomingStyle = SpanStyle(color = Color.White.copy(alpha = 0.45f), fontWeight = FontWeight.Bold)
+
+    // Pre-locate every word span in the original line text; if any word cannot be
+    // found, degrade to whole-line highlighting instead of a broken reconstruction.
+    val spans = mutableListOf<Pair<IntRange, LyricWord>>()
+    if (line.words.isNotEmpty()) {
+        var cursor = 0
+        var locatedAll = true
+        for (word in line.words) {
+            val index = line.text.indexOf(word.text, cursor)
+            if (index < 0) {
+                locatedAll = false
+                break
+            }
+            spans += (index until index + word.text.length) to word
+            cursor = index + word.text.length
+        }
+        if (!locatedAll) spans.clear()
+    }
+
+    return buildAnnotatedString {
+        if (spans.isEmpty()) {
+            withStyle(if (positionMs >= line.startMs) sungStyle else upcomingStyle) {
+                append(line.text)
+            }
+            return@buildAnnotatedString
+        }
+        var cursor = 0
+        for ((range, word) in spans) {
+            if (range.first > cursor) {
+                withStyle(upcomingStyle) { append(line.text.substring(cursor, range.first)) }
+            }
+            val wordStyle =
+                when {
+                    positionMs >= word.endMs -> sungStyle
+                    positionMs >= word.startMs -> currentStyle
+                    else -> upcomingStyle
+                }
+            withStyle(wordStyle) { append(word.text) }
+            cursor = range.last + 1
+        }
+        if (cursor < line.text.length) {
+            withStyle(upcomingStyle) { append(line.text.substring(cursor)) }
         }
     }
 }

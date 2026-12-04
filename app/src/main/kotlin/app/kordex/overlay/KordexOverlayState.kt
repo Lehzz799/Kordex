@@ -5,6 +5,7 @@
 
 package app.kordex.overlay
 
+import app.kordex.videolyrics.LyricsDocument
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +28,8 @@ data class KordexOverlaySnapshot(
     val artworkUrl: String? = null,
     val currentLyricLine: String = "",
     val nextLyricLine: String = "",
+    /** Full word-timed lyrics for the current song (lock-screen lyrics); null when unavailable. */
+    val lyricsDocument: LyricsDocument? = null,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val upNext: List<OverlayQueueItem> = emptyList(),
@@ -86,5 +89,11 @@ object KordexOverlayStateHolder {
 
     fun clearLyrics() {
         updateLyrics("", "")
+    }
+
+    fun updateLyricsDocument(document: LyricsDocument?) {
+        _state.update { current ->
+            if (current.lyricsDocument == document) current else current.copy(lyricsDocument = document)
+        }
     }
 }

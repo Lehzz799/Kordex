@@ -185,6 +185,7 @@ class App :
                 .map { prefs ->
                     (prefs[DynamicIslandEnabledKey] == true) ||
                         (prefs[FloatingLyricsEnabledKey] == true) ||
+                        (prefs[LockScreenLyricsEnabledKey] == true) ||
                         (prefs[EdgeLightingEnabledKey] == true) ||
                         (prefs[EdgeQuickDrawerEnabledKey] == true)
                 }.distinctUntilChanged()
