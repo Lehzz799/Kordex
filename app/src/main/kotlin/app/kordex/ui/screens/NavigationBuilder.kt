@@ -68,7 +68,6 @@ import app.kordex.ui.screens.settings.CustomizeBackground
 import app.kordex.ui.screens.settings.DebugSettings
 import app.kordex.ui.screens.settings.DiscordSettings
 import app.kordex.ui.screens.settings.HiddenPlaylistsScreen
-import app.kordex.ui.screens.settings.IconScreen
 import app.kordex.ui.screens.settings.IntegrationScreen
 import app.kordex.ui.screens.settings.InternetSettings
 import app.kordex.ui.screens.settings.KordexLabSettings
@@ -136,18 +135,6 @@ fun NavGraphBuilder.navigationBuilder(
     }
     composable("stats") {
         StatsScreen(navController)
-    }
-    composable("news") {
-        NewsScreen(navController)
-    }
-    composable(
-        route = "view_news/{newsId}",
-        arguments =
-            listOf(
-                navArgument("newsId") { type = NavType.StringType },
-            ),
-    ) {
-        ViewNewsScreen(navController)
     }
     composable(
         route = "year_in_music?year={year}",
@@ -431,9 +418,6 @@ fun NavGraphBuilder.navigationBuilder(
     }
     composable("settings/kordex_lab") {
         KordexLabSettings(navController)
-    }
-    composable("settings/appearance/icon") {
-        IconScreen(navController)
     }
     composable("settings/appearance/aod_customized") {
         AodCustomizedScreen(navController)

@@ -83,6 +83,7 @@ import androidx.navigation.NavController
 import app.kordex.constants.BluetoothFadeInEnabledKey
 import app.kordex.constants.CoverFlowCarouselEnabledKey
 import app.kordex.constants.DynamicIslandEnabledKey
+import app.kordex.constants.DynamicIslandProgressKey
 import app.kordex.constants.DynamicIslandLyricsOnExpandKey
 import app.kordex.constants.DynamicIslandOffsetXKey
 import app.kordex.constants.DynamicIslandOffsetYKey
@@ -141,6 +142,7 @@ fun KordexLabSettings(navController: NavController) {
         }
 
     var dynamicIslandEnabled by rememberPreference(DynamicIslandEnabledKey, defaultValue = false)
+    var islandProgress by rememberPreference(DynamicIslandProgressKey, defaultValue = true)
     var lyricsOnExpand by rememberPreference(DynamicIslandLyricsOnExpandKey, defaultValue = true)
     var tickerMode by rememberPreference(DynamicIslandTickerModeKey, defaultValue = false)
     var offsetX by rememberPreference(DynamicIslandOffsetXKey, defaultValue = 0f)
@@ -364,11 +366,18 @@ fun KordexLabSettings(navController: NavController) {
             LabSectionCard(title = "Dynamic Island & Overlays (Luar App)") {
                 LabSwitchRow(
                     icon = Icons.Rounded.PhoneAndroid,
-                    title = "Dynamic Island Pro",
+                    title = "Dynamic Island",
                     subtitle = "Muncul otomatis saat lo keluar dari aplikasi Kordex",
                     checked = dynamicIslandEnabled,
                     onCheckedChange = { dynamicIslandEnabled = it },
                     testTag = "switch_dynamic_island",
+                )
+                LabSwitchRow(
+                    icon = Icons.Rounded.GraphicEq,
+                    title = "Progress Bar Island",
+                    subtitle = "Garis progres + waktu lagu pas island diperbesar, kayak mini player",
+                    checked = islandProgress,
+                    onCheckedChange = { islandProgress = it },
                 )
                 LabSwitchRow(
                     icon = Icons.Rounded.AutoAwesome,

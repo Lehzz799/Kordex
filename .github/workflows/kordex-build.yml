@@ -50,20 +50,18 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Siapkan init script (matikan minify/R8)
-        # Run-run sebelumnya mati persis di :app:minifyReleaseWithR8 (runner kena
-        # shutdown signal di tahap paling rakus RAM). Versi init script pertama
-        # ternyata tidak ngefek (R8 tetap jalan), jadi versi ini pakai
-        # afterEvaluate + assignment properti. Source project TIDAK diubah.
+      - name: Siapkan init script (lint AAR morideobfuscator saja)
+        # Release build sebelumnya gagal di :morideobfuscator:bundleReleaseLocalLintAar
+        # (aar_metadata_check tidak dibuat untuk modul itu). Init script ini HANYA
+        # mematikan task lint AAR + lint vital release; minify/R8 tetap NYALA sesuai
+        # konfigurasi source supaya ukuran APK release normal (~40 MB).
         run: |
           cat > "$HOME/kordex-init.gradle" <<'GRADLE'
           allprojects { project ->
               project.afterEvaluate {
-                  if (project.plugins.hasPlugin('com.android.application')) {
-                      def androidExt = project.extensions.getByName('android')
-                      androidExt.buildTypes.each { bt ->
-                          bt.minifyEnabled = false
-                          bt.shrinkResources = false
+                  project.tasks.configureEach { task ->
+                      if (task.name == 'bundleReleaseLocalLintAar' || task.name.startsWith('lintVital')) {
+                          task.enabled = false
                       }
                   }
               }
@@ -71,15 +69,14 @@ jobs:
           GRADLE
           cat "$HOME/kordex-init.gradle"
 
-      - name: Build debug APK (pasti jadi, tanpa R8)
-        # gradle.properties bawaan project membatasi heap di 1536M (terlalu kecil
-        # untuk compile project ini -> OutOfMemoryError di Kotlin compiler).
-        # Di workflow ini heap-nya dinaikkan lewat command line, source tidak diubah.
-        run: ./gradlew :app:assembleDebug --stacktrace -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8 -Djava.awt.headless=true" -Pkotlin.daemon.jvmargs="-Xmx5g -Djava.awt.headless=true"
-
-      - name: Build release APK (tanpa minify)
+      - name: Build release APK (R8/minify nyala, ukuran normal)
         continue-on-error: true
-        run: ./gradlew :app:assembleRelease --stacktrace -I "$HOME/kordex-init.gradle" -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8 -Djava.awt.headless=true" -Pkotlin.daemon.jvmargs="-Xmx5g -Djava.awt.headless=true"
+        # Heap dituning 4g/3g: kombinasi 6g/5g sebelumnya bikin runner kehabisan
+        # RAM persis di tahap R8. Source project TIDAK diubah.
+        run: ./gradlew :app:assembleRelease --stacktrace -I "$HOME/kordex-init.gradle" -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8 -Djava.awt.headless=true" -Pkotlin.daemon.jvmargs="-Xmx3g -Djava.awt.headless=true"
+
+      - name: Build debug APK (cadangan)
+        run: ./gradlew :app:assembleDebug --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8 -Djava.awt.headless=true" -Pkotlin.daemon.jvmargs="-Xmx3g -Djava.awt.headless=true"
 
       - name: Upload APK artifact
         if: always()

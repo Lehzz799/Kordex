@@ -92,8 +92,6 @@
     <string name="news_no_results_title">ไม่พบบทความที่ตรงกัน</string>
     <string name="news_no_results_desc">ลองใช้คำค้นหาอื่นดู</string>
     <string name="news_important_badge">สำคัญ</string>
-    <string name="news_tooltip_title">ประกาศใหม่</string>
-    <string name="news_tooltip_body">คุณมีประกาศที่ยังไม่ได้อ่านจากผู้พัฒนา</string>
     <string name="no_title">ไม่มีชื่อเรื่อง</string>
     <string name="unknown_artist">ศิลปินที่ไม่รู้จัก</string>
     <string name="aod_customize_title">การปรับแต่ง AOD</string>
@@ -101,7 +99,7 @@
     <string name="aod_customize_entry_desc">ปรับแต่งหน้าจอเล่นเพลงแบบ Always-On</string>
     <string name="aod_customize_preview">ตัวอย่างสด</string>
     <string name="aod_customize_mode_enabled">เปิดใช้งานโหมด AOD</string>
-    <string name="aod_customize_mode_enabled_desc">อนุญาตให้ ArchiveTune แสดงหน้าจอเครื่องเล่น always-on</string>
+    <string name="aod_customize_mode_enabled_desc">อนุญาตให้ Kordex แสดงหน้าจอเครื่องเล่น always-on</string>
     <string name="aod_customize_visibility">การมองเห็น</string>
     <string name="aod_customize_show_thumbnail">แสดงภาพขนาดย่อ</string>
     <string name="aod_customize_show_artist">แสดงศิลปิน</string>

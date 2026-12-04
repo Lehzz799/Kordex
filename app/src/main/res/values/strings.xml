@@ -1005,10 +1005,6 @@
     <string name="context_info">Contexts (comma-separated)</string>
     <string name="target_language">Target Language</string>
     <string name="close_dialog">Close</string>
-    <string name="support_development_title">Support development</string>
-    <string name="support_development_message">Thanks for listening with Kordex.</string>
-    <string name="support_development_donate">Support</string>
-    <string name="support_development_star">Details</string>
     <string name="later">Later</string>
     <string name="new_update_available">New update available</string>
     <string name="release_notes_unavailable">Release notes are unavailable</string>
@@ -1158,7 +1154,7 @@
     <string name="update_channel_release">Release</string>
     <string name="update_channel_release_desc">Tested updates from official GitHub Releases.</string>
     <string name="early_access_programs">Early access programs</string>
-    <string name="early_access_programs_desc">Try upcoming features before release and help shape ArchiveTune with your feedback. Join the Discord community to take part.</string>
+    <string name="early_access_programs_desc">Try upcoming features before release and help shape Kordex with your feedback. Join the Discord community to take part.</string>
     <string name="early_access_open_failed">Could not open the Discord invitation. Check that a browser or Discord is installed.</string>
     <string name="recent_commits">Recent Commits</string>
     <string name="updates_loading_commits">Loading recent commits</string>
@@ -1299,11 +1295,8 @@
     <string name="onboarding_permission_app_installation_desc">Install downloaded APK updates.</string>
     <string name="onboarding_permission_bluetooth_scan_title">Bluetooth scan</string>
     <string name="onboarding_permission_bluetooth_scan_desc">Discover Cast and nearby playback devices.</string>
-    <string name="onboarding_community_github_desc">View open-source license details.</string>
     <string name="onboarding_community_discord_title">Listening Ready</string>
     <string name="onboarding_community_telegram_title">Live Audio</string>
-    <string name="onboarding_community_telegram_desc">High quality streaming and synced lyrics.</string>
-    <string name="onboarding_community_donate_desc">Customize appearance and overlays anytime.</string>
     <string name="onboarding_get_started">Get started</string>
     <string name="onboarding_continue">Continue</string>
     <string name="onboarding_sign_in">Sign in</string>
@@ -1321,8 +1314,6 @@
     <string name="onboarding_permission_blocked">Not allowed · change in Android settings</string>
     <string name="onboarding_permission_approval_at_use">Android asks when recognition starts</string>
     <string name="onboarding_permission_action_description">%1$s: %2$s</string>
-    <string name="onboarding_community_discord_desc">Kordex audio engine and glass interface.</string>
-    <string name="onboarding_support_development">Customize</string>
     <string name="onboarding_support_optional">Adjust Dynamic Island, Liquid Glass tabs, and themes in Settings.</string>
     <string name="onboarding_saving">Finishing setup…</string>
     <string name="onboarding_error_save">Couldn\'t save setup. Try again to start listening.</string>

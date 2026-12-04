@@ -1054,6 +1054,7 @@ val DynamicIslandTickerModeKey = booleanKey("kordex_dynamic_island_ticker_mode")
 val DynamicIslandOffsetXKey = floatKey("kordex_dynamic_island_offset_x")
 val DynamicIslandOffsetYKey = floatKey("kordex_dynamic_island_offset_y")
 val DynamicIslandScaleKey = floatKey("kordex_dynamic_island_scale")
+val DynamicIslandProgressKey = booleanKey("kordex_dynamic_island_progress")
 
 val FloatingLyricsEnabledKey = booleanKey("kordex_floating_lyrics_enabled")
 val FloatingLyricsLockedKey = booleanKey("kordex_floating_lyrics_locked")

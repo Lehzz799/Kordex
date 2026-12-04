@@ -91,8 +91,6 @@
     <string name="news_no_results_title">Walang kaparis na artikulo</string>
     <string name="news_no_results_desc">Sumubok ng ibang search term.</string>
     <string name="news_important_badge">Mahalaga</string>
-    <string name="news_tooltip_title">Bagong Anunsyo</string>
-    <string name="news_tooltip_body">May mga hindi pa nabasang anunsyo mula sa mga developer.</string>
     <string name="news_author_on_date">%1$s · %2$s</string>
     <plurals name="news_article_count">
         <item quantity="one">%d artikulo</item>
@@ -170,7 +168,7 @@
     <string name="aod_clock_pixel_stacked">Pixel stacked</string>
     <string name="explore">Tuklasin</string>
     <string name="aod_customize_mode_enabled">Itulot ang AOD mode</string>
-    <string name="aod_customize_mode_enabled_desc">Payagan ang ArchiveTune na ipakita ang always-on player screen</string>
+    <string name="aod_customize_mode_enabled_desc">Payagan ang Kordex na ipakita ang always-on player screen</string>
     <string name="aod_accent_monochrome">Monochrome</string>
     <string name="aod_accent_theme">Tema</string>
     <string name="aod_position_top">Taas</string>

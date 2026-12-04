@@ -235,8 +235,6 @@
     <string name="news_no_results_title">Keine passenden Artikel</string>
     <string name="news_no_results_desc">Versuch einen anderen Suchbegriff.</string>
     <string name="news_important_badge">Wichtig</string>
-    <string name="news_tooltip_title">Neue Ankündigungen</string>
-    <string name="news_tooltip_body">Du hast ungelesene Ankündigungen von den Entwicklern.</string>
     <string name="news_author_on_date">%1$s · %2$s</string>
     <plurals name="news_article_count">
         <item quantity="one">%d Artikel</item>
@@ -466,19 +464,6 @@
     <string name="local_songs_scan_included_folders_empty">Alle Ordner sind eingeschlossen.</string>
     <string name="local_songs_scan_included_folders_add">Ordner einschließen</string>
     <string name="spotify_playlists">Spotify-Playlist</string>
-    <string name="about_content_desc_donate">Spenden</string>
-    <string name="about_content_desc_telegram">Telegram</string>
-    <string name="about_position_developers">Entwickler | Team</string>
-    <string name="about_license">LIZENZ</string>
-    <string name="about_contributors">Beitragende</string>
-    <string name="about_archive_tune_team">Team</string>
-    <string name="about_content_desc_discord">Discord</string>
-    <string name="about_content_desc_github">GitHub</string>
-    <string name="about_content_desc_website">Webseite</string>
-    <string name="about_position_mo_agamy">Basis-Framework | Metrolist</string>
-    <string name="about_license_unknown">Unbekannte Lizenz</string>
-    <string name="about_contributor_translation">Beitragende Übersetzung</string>
-    <string name="about_lead_developer">Leitender Entwickler</string>
     <string name="music_recognition_notification_release">Veröffentlicht: %1$s</string>
     <string name="storage_location_removable">SD-Karte</string>
     <string name="storage_location_removable_named">SD-Karte %s</string>
@@ -489,8 +474,6 @@
     <string name="storage_cache_cleared">Cache geleert.</string>
     <string name="aod_shape_cookie_6">Keks 6</string>
     <string name="aod_shape_cookie_9">Keks 9</string>
-    <string name="about_position_zion_huang">Entwickler von InnerTune · Grundlage für Metrolist, ArchiveTune und andere Forks</string>
-    <string name="about_position_yuki">dummy reze | Admin</string>
     <string name="spotify_reload_playlist">Lade Playlist neu</string>
     <string name="spotify_show_playlist_desc">Zeige Spotify-Playlists in der Bibliothek an.</string>
     <string name="spotify_show_playlist">Zeige Playlist an</string>
@@ -514,8 +497,8 @@
     <string name="storage_location_sheet_title">Speicherort</string>
     <string name="storage_location_apply">Diesen Speicher verwenden</string>
     <string name="storage_folder_selected_restart">Speicherordner gespeichert. App startet in 3 Sekunden neu.</string>
-    <string name="storage_folder_not_writable">ArchiveTune kann keine Cachedateien in diesen Ordner schreiben.</string>
-    <string name="storage_cache_clear_warning">Lasse ArchiveTune offen während Cachedateien entfernt werden.</string>
+    <string name="storage_folder_not_writable">Kordex kann keine Cachedateien in diesen Ordner schreiben.</string>
+    <string name="storage_cache_clear_warning">Lasse Kordex offen während Cachedateien entfernt werden.</string>
     <string name="history_duration_desc">Minimale Wiedergabezeit, um einen Song als gehört zu zählen</string>
     <string name="crossfade_gapless_title">Lückenlose Alben überspringen</string>
     <string name="restore_corrupted">Die Backupdatei scheint korrumpiert zu sein und konnte nicht gelesen werden.</string>
@@ -555,7 +538,6 @@
     <string name="aod_hold_to_unlock">Halte 1,5 Sekunden zum Entsperren</string>
     <string name="playlist_source_online">Online</string>
     <string name="playlist_source_local">Lokal</string>
-    <string name="about_position_lead_dev">Hä?</string>
     <string name="replace_song">Ersetze Song</string>
     <string name="song_source_changed">Songquelle geändert.</string>
     <string name="import_preparing">Bereite Import vor…</string>

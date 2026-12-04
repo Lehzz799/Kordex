@@ -376,13 +376,6 @@
             </intent-filter>
         </receiver>
 
-        <receiver
-            android:name=".appicon.LauncherEntryReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-            </intent-filter>
-        </receiver>
 <receiver
     android:name=".widget.MusicWidgetReceiver"
     android:label="@string/widget_player_name"

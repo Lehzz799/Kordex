@@ -308,13 +308,11 @@
     <string name="news_no_results_title">No hay artículos coincidentes</string>
     <string name="news_no_results_desc">Prueba con otro término de búsqueda.</string>
     <string name="news_important_badge">Importante</string>
-    <string name="news_tooltip_title">Novedades</string>
     <string name="ai_translation_menu">Traducción con IA</string>
     <string name="ai_api_test_failed">La prueba de la API falló</string>
     <string name="ai_api_connected">Conectado a la API</string>
     <string name="ai_model_no_results">No hay modelos que coincidan con tu búsqueda</string>
     <string name="ai_model_search">Modelos de búsqueda</string>
-    <string name="news_tooltip_body">Tienes mensajes no leídos de los desarrolladores.</string>
     <string name="news_author_on_date">%1$s · %2$s</string>
     <plurals name="news_article_count">
         <item quantity="one">%d artículo</item>
@@ -459,7 +457,7 @@
     <string name="storage_folder_selected_restart">Carpeta de almacenamiento guardada. La aplicación se reiniciará en 3 segundos.</string>
     <string name="storage_folder_invalid">Seleccione una carpeta válida.</string>
     <string name="storage_folder_unsupported">Esta carpeta no puede ser utilizada por la caché de medios basada en archivos.</string>
-    <string name="storage_folder_not_writable">ArchiveTune no puede escribir archivos de caché en esta carpeta.</string>
+    <string name="storage_folder_not_writable">Kordex no puede escribir archivos de caché en esta carpeta.</string>
     <string name="storage_cache_cleared">Caché vaciada.</string>
     <string name="storage_cache_clear_failed">No se pudo borrar la caché. Compruebe el acceso a la tarjeta SD.</string>
     <string name="android_auto_suggested_songs">Canciones sugeridas</string>
@@ -508,18 +506,6 @@
     <string name="ai_model_loading">Cargando los modelos disponibles…</string>
     <string name="ai_model_fetch_failed">No se pudieron obtener los modelos disponibles</string>
     <string name="ai_fetch_models">Obtener modelos</string>
-    <string name="about_lead_developer">Desarrollador principal</string>
-    <string name="about_archive_tune_team">Equipo</string>
-    <string name="about_respecter">Cumplir</string>
-    <string name="about_contributors">Colaboradores</string>
-    <string name="about_position_lead_dev">¿Eh?</string>
-    <string name="about_position_mo_agamy">Estructura básica | Metrolist</string>
-    <string name="about_position_zion_huang">Creador de InnerTune · Fundador de Metrolist, ArchiveTune y otras bifurcaciones</string>
-    <string name="about_content_desc_github">GitHub</string>
-    <string name="about_content_desc_website">Página web</string>
-    <string name="about_content_desc_discord">Discord</string>
-    <string name="about_content_desc_telegram">Telegram</string>
-    <string name="about_content_desc_donate">Donar</string>
     <string name="aod_customize_sample_title">Archivos Midnight</string>
     <string name="unblock_artist">Desbloquear artista</string>
     <string name="block_artist">bloqueo artístico o creativo</string>
@@ -542,7 +528,7 @@
     <string name="music_recognition_notification_no_match_text">Deja que la música suene con claridad y vuelve a intentar el reconocimiento.</string>
     <string name="music_recognition_notification_signature_failed_text">La grabación de audio no contenía suficiente música como para permitir la identificación.</string>
     <string name="music_recognition_notification_recognition_failed_text">El servicio de reconocimiento no pudo identificar este audio. Inténtelo de nuevo en breve.</string>
-    <string name="storage_cache_clear_warning">Mantén ArchiveTune abierto mientras se eliminan los archivos de caché.</string>
+    <string name="storage_cache_clear_warning">Mantén Kordex abierto mientras se eliminan los archivos de caché.</string>
     <string name="history_duration_desc">Tiempo mínimo de reproducción para que una canción se considere escuchada</string>
     <string name="history_duration_seconds">%1$s s</string>
     <string name="stats_top_songs">Mejores canciones</string>
@@ -563,11 +549,6 @@
     <string name="restore_corrupted">El archivo de copia de seguridad parece estar dañado y no se ha podido leer.</string>
     <string name="restore_file_not_found">No se pudo abrir el archivo seleccionado.</string>
     <string name="restore_select_backup">Seleccione un archivo de copia de seguridad para restaurar.</string>
-    <string name="about_contributor_translation">Colaboradores de la traducción</string>
-    <string name="about_license">LICENCIA</string>
-    <string name="about_license_unknown">Licencia desconocida</string>
-    <string name="about_position_developers">Desarrollador | Equipo</string>
-    <string name="about_position_yuki">Cuenta de prueba de Reze | Admin</string>
     <string name="lyrics_background_style">Estilo de fondo de letras</string>
     <string name="lyrics_background_default">Por defecto</string>
     <string name="latest_release">Última versión</string>
@@ -617,7 +598,7 @@
     <string name="aod_customize_auto_start_screen_off">Mostrar la pantalla siempre activa (AOD) cuando la pantalla esté apagada</string>
     <string name="aod_customize_auto_start_screen_off_desc">Mostrar automáticamente la pantalla ambiental AOD cuando la pantalla se apaga durante la reproducción</string>
     <string name="aod_customize_screensaver_info_title">Protector de pantalla del sistema (Cargando AOD)</string>
-    <string name="aod_customize_screensaver_info_desc">Para activar la pantalla siempre activa (AOD) automáticamente mientras se carga o está en la base de carga, ve a Ajustes de Android &gt; Pantalla &gt; Protector de pantalla y selecciona ArchiveTune.</string>
+    <string name="aod_customize_screensaver_info_desc">Para activar la pantalla siempre activa (AOD) automáticamente mientras se carga o está en la base de carga, ve a Ajustes de Android &gt; Pantalla &gt; Protector de pantalla y selecciona Kordex.</string>
     <string name="use_system_language">Utilizar el idioma del sistema</string>
     <string name="backup_category_downloads">Sincronizar canciones sin conexión</string>
     <string name="backup_category_downloads_desc">Volverán a descargarse tras la restauración</string>
@@ -663,6 +644,6 @@
     <string name="arrange_library_chips">Ordenar etiquetas de la biblioteca</string>
     <string name="arrange_library_chips_desc">Ordenar pestañas de la biblioteca</string>
     <string name="aod_customize_mode_enabled">Activar el modo AOD</string>
-    <string name="aod_customize_mode_enabled_desc">Permitir que ArchiveTune muestre la pantalla del reproductor siempre activo</string>
+    <string name="aod_customize_mode_enabled_desc">Permitir que Kordex muestre la pantalla del reproductor siempre activo</string>
     <string name="ai_provider_openrouter">OpenRouter</string>
 </resources>

@@ -36,7 +36,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import app.kordex.appicon.RestoreLauncherEntryUseCase
 import app.kordex.backup.PendingDatabaseRestore
 import app.kordex.canvas.StartCanvasPolicyUseCase
 import app.kordex.constants.*
@@ -105,9 +104,6 @@ class App :
     @Inject
     lateinit var startCanvasPolicy: StartCanvasPolicyUseCase
 
-    @Inject
-    lateinit var restoreLauncherEntry: RestoreLauncherEntryUseCase
-
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     @Volatile private var isInitialized = false
@@ -154,7 +150,6 @@ class App :
         initializeGatekeeper()
         initializeCriticalSync()
         initializeDeferredAsync()
-        initializeLauncherEntry()
         initializeKordexOverlayTracking()
     }
 
@@ -196,20 +191,6 @@ class App :
                 .collectLatest { anyEnabled ->
                     KordexOverlayService.syncRunningState(this@App, anyEnabled)
                 }
-        }
-    }
-
-    private fun initializeLauncherEntry() {
-        if (BuildConfig.DEVICE == "automotive") return
-        applicationScope.launch(Dispatchers.IO) {
-            try {
-                restoreLauncherEntry()
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Exception) {
-                Timber.e(error, "Unable to restore launcher entry")
-                reportException(error)
-            }
         }
     }
 

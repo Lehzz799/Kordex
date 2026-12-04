@@ -290,7 +290,6 @@ import app.kordex.ui.component.IconButton
 import app.kordex.ui.component.LocalBottomSheetPageState
 import app.kordex.ui.component.LocalMenuState
 import app.kordex.ui.component.NetworkStatusBanner
-import app.kordex.ui.component.StarDialog
 import app.kordex.ui.component.TopAppBarOverflowMenu
 import app.kordex.ui.component.TopSearch
 import app.kordex.ui.component.TvNavigationRail
@@ -351,7 +350,6 @@ import app.kordex.viewmodels.GatekeeperViewModel
 import app.kordex.viewmodels.HomeViewModel
 import app.kordex.viewmodels.MainMenuViewModel
 import app.kordex.viewmodels.NetworkBannerViewModel
-import app.kordex.viewmodels.NewsViewModel
 import app.kordex.viewmodels.OnlineSearchViewModel
 import app.kordex.viewmodels.WhatsNewState
 import app.kordex.viewmodels.WhatsNewViewModel
@@ -934,7 +932,6 @@ class MainActivity : ComponentActivity() {
                     val coroutineScope = rememberCoroutineScope()
                     val homeViewModel: HomeViewModel = hiltViewModel()
                     val networkBannerViewModel: NetworkBannerViewModel = hiltViewModel()
-                    val newsViewModel: NewsViewModel = hiltViewModel()
                     val mainMenuViewModel: MainMenuViewModel = hiltViewModel()
                     val topAppBarOverflowExpanded by mainMenuViewModel.expanded.collectAsStateWithLifecycle()
                     val menuProfileState by mainMenuViewModel.profileState.collectAsStateWithLifecycle()
@@ -960,8 +957,6 @@ class MainActivity : ComponentActivity() {
                     val allLocalItems by homeViewModel.allLocalItems.collectAsState()
                     val allYtItems by homeViewModel.allYtItems.collectAsState()
                     val networkBannerState by networkBannerViewModel.bannerState.collectAsStateWithLifecycle()
-                    val latestUnreadNewsTimestamp by newsViewModel.latestUnreadNewsTimestamp.collectAsStateWithLifecycle()
-                    val hasUnreadNews = latestUnreadNewsTimestamp != null
                     val navBackStackEntry by navController.currentBackStackEntryAsState()
                     val visibleBackStackEntries by navController.visibleEntries.collectAsStateWithLifecycle()
                     val (previousTab) = rememberSaveable { mutableStateOf("home") }
@@ -1557,8 +1552,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    var showStarDialog by remember { mutableStateOf(false) }
-
                     val currentTitleRes =
                         remember(navBackStackEntry) {
                             when (navBackStackEntry?.destination?.route) {
@@ -1821,45 +1814,11 @@ class MainActivity : ComponentActivity() {
                                                             BuildConfig.UPDATER_AVAILABLE &&
                                                                 Updater.isUpdateAvailable(latestVersionName ?: BuildConfig.VERSION_NAME, BuildConfig.VERSION_NAME)
                                                         val newsTooltipState = rememberTooltipState()
-                                                        val newsLifecycleOwner = LocalLifecycleOwner.current
-                                                        LaunchedEffect(
-                                                            latestUnreadNewsTimestamp,
-                                                            newsLifecycleOwner,
-                                                            newsTooltipState,
-                                                        ) {
-                                                            val timestamp = latestUnreadNewsTimestamp
-                                                            if (timestamp == null) {
-                                                                newsTooltipState.dismiss()
-                                                                return@LaunchedEffect
-                                                            }
-                                                            newsLifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                                                                if (newsViewModel.claimUnreadNewsTooltip(timestamp)) {
-                                                                    try {
-                                                                        newsTooltipState.show()
-                                                                    } finally {
-                                                                        newsTooltipState.dismiss()
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
                                                         TooltipBox(
-                                                            positionProvider =
-                                                                if (hasUnreadNews) {
-                                                                    TooltipDefaults.rememberRichTooltipPositionProvider()
-                                                                } else {
-                                                                    TooltipDefaults.rememberPlainTooltipPositionProvider()
-                                                                },
+                                                            positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
                                                             tooltip = {
-                                                                if (hasUnreadNews) {
-                                                                    RichTooltip(
-                                                                        title = { Text(stringResource(R.string.news_tooltip_title)) },
-                                                                    ) {
-                                                                        Text(stringResource(R.string.news_tooltip_body))
-                                                                    }
-                                                                } else {
-                                                                    PlainTooltip {
-                                                                        Text(stringResource(R.string.more_options))
-                                                                    }
+                                                                PlainTooltip {
+                                                                    Text(stringResource(R.string.more_options))
                                                                 }
                                                             },
                                                             state = newsTooltipState,
@@ -1872,7 +1831,7 @@ class MainActivity : ComponentActivity() {
                                                                     },
                                                                 ) {
                                                                     BadgedBox(badge = {
-                                                                        if (hasUnreadNews || hasUpdateAvailable) {
+                                                                        if (hasUpdateAvailable) {
                                                                             Badge()
                                                                         }
                                                                     }) {
@@ -1889,7 +1848,6 @@ class MainActivity : ComponentActivity() {
                                                                     accountImageUrl = menuAccountImageUrl,
                                                                     hazeState = menuHazeState,
                                                                     pureBlack = pureBlack,
-                                                                    hasUnreadNews = hasUnreadNews,
                                                                     hasUpdateAvailable = hasUpdateAvailable,
                                                                     onDismissRequest = mainMenuViewModel::dismiss,
                                                                     onSelect = { destination ->

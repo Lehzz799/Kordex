@@ -92,8 +92,6 @@
     <string name="news_no_results_title">Uyğun məqalə yoxdur</string>
     <string name="news_no_results_desc">Fərqli bir axtarış ifadəsi sınayın.</string>
     <string name="news_important_badge">Vacib</string>
-    <string name="news_tooltip_title">Yeni elanlar</string>
-    <string name="news_tooltip_body">Tərtibatçılardan oxunmamış elanlarınız var.</string>
     <string name="news_author_on_date">%1$s · %2$s</string>
     <plurals name="news_article_count">
         <item quantity="one">%d məqalə</item>
@@ -106,7 +104,7 @@
     <string name="aod_customize_entry_desc">Daim aktiv player ekranını fərdiləşdirin</string>
     <string name="aod_customize_preview">Canlı önizləmə</string>
     <string name="aod_customize_mode_enabled">Canlı önizləmə</string>
-    <string name="aod_customize_mode_enabled_desc">ArchiveTune-a həmişə aktiv pleyer ekranını göstərməyə icazə verin</string>
+    <string name="aod_customize_mode_enabled_desc">Kordex-a həmişə aktiv pleyer ekranını göstərməyə icazə verin</string>
     <string name="aod_customize_visibility">Görünmə</string>
     <string name="aod_customize_show_thumbnail">Kiçik təsviri göstər</string>
     <string name="aod_customize_show_artist">İfaçını göstər</string>

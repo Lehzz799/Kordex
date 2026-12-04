@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -104,6 +105,7 @@ import kotlinx.coroutines.launch
 import app.kordex.MainActivity
 import app.kordex.audio.AudioVisualizerController
 import app.kordex.constants.DynamicIslandEnabledKey
+import app.kordex.constants.DynamicIslandProgressKey
 import app.kordex.constants.DynamicIslandLyricsOnExpandKey
 import app.kordex.constants.DynamicIslandOffsetXKey
 import app.kordex.constants.DynamicIslandOffsetYKey
@@ -125,6 +127,7 @@ private data class OverlayPrefsSnapshot(
     val offsetX: Float = 0f,
     val offsetY: Float = 14f,
     val scale: Float = 1f,
+    val showProgress: Boolean = true,
     val floatingLyricsEnabled: Boolean = false,
     val floatingLyricsLocked: Boolean = false,
     val edgeLightingEnabled: Boolean = false,
@@ -185,6 +188,7 @@ class KordexOverlayService :
                                 offsetX = prefs[DynamicIslandOffsetXKey] ?: 0f,
                                 offsetY = prefs[DynamicIslandOffsetYKey] ?: 14f,
                                 scale = prefs[DynamicIslandScaleKey] ?: 1f,
+                                showProgress = prefs[DynamicIslandProgressKey] ?: true,
                                 floatingLyricsEnabled = prefs[FloatingLyricsEnabledKey] ?: false,
                                 floatingLyricsLocked = prefs[FloatingLyricsLockedKey] ?: false,
                                 edgeLightingEnabled = prefs[EdgeLightingEnabledKey] ?: false,
@@ -261,6 +265,7 @@ class KordexOverlayService :
                                 lyricsOnExpand = currentPrefs.lyricsOnExpand,
                                 tickerMode = currentPrefs.tickerMode,
                                 scale = currentPrefs.scale,
+                                showProgress = currentPrefs.showProgress,
                                 onTogglePlayPause = { sendMusicAction(ACTION_KORDEX_PLAY_PAUSE) },
                                 onNext = { sendMusicAction(ACTION_KORDEX_NEXT) },
                                 onPrevious = { sendMusicAction(ACTION_KORDEX_PREV) },
@@ -503,6 +508,7 @@ private fun DynamicIslandOverlayContent(
     lyricsOnExpand: Boolean,
     tickerMode: Boolean,
     scale: Float,
+    showProgress: Boolean,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
@@ -592,7 +598,7 @@ private fun DynamicIslandOverlayContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    IslandArtworkThumb(url = snapshot.artworkUrl, sizeDp = 38)
+                    IslandArtworkThumb(url = snapshot.artworkUrl, sizeDp = 40, rounded = true)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = snapshot.trackTitle.ifBlank { "Kordex" },
@@ -644,6 +650,47 @@ private fun DynamicIslandOverlayContent(
                     }
                 }
 
+                if (showProgress && snapshot.durationMs > 0L) {
+                    val progressFraction =
+                        (snapshot.positionMs.toFloat() / snapshot.durationMs.toFloat()).coerceIn(0f, 1f)
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Color.White.copy(alpha = 0.18f)),
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth(progressFraction)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(
+                                            Brush.horizontalGradient(listOf(PillAzure, PillSoftBlue)),
+                                        ),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = formatIslandTime(snapshot.positionMs),
+                                color = PillRimSilver.copy(alpha = 0.75f),
+                                fontSize = 9.sp,
+                            )
+                            Text(
+                                text = formatIslandTime(snapshot.durationMs),
+                                color = PillRimSilver.copy(alpha = 0.75f),
+                                fontSize = 9.sp,
+                            )
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -687,11 +734,18 @@ private fun DynamicIslandOverlayContent(
     }
 }
 
+private fun formatIslandTime(ms: Long): String {
+    val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
+    return "%d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
+}
+
 @Composable
 private fun IslandArtworkThumb(
     url: String?,
     sizeDp: Int,
+    rounded: Boolean = false,
 ) {
+    val thumbShape = if (rounded) RoundedCornerShape(10.dp) else CircleShape
     if (!url.isNullOrBlank()) {
         AsyncImage(
             model = url,
@@ -700,8 +754,8 @@ private fun IslandArtworkThumb(
             modifier =
                 Modifier
                     .size(sizeDp.dp)
-                    .clip(CircleShape)
-                    .border(0.8.dp, PillRimSilver.copy(alpha = 0.5f), CircleShape),
+                    .clip(thumbShape)
+                    .border(0.8.dp, PillRimSilver.copy(alpha = 0.5f), thumbShape),
         )
     } else {
         Box(
@@ -709,7 +763,7 @@ private fun IslandArtworkThumb(
             modifier =
                 Modifier
                     .size(sizeDp.dp)
-                    .clip(CircleShape)
+                    .clip(thumbShape)
                     .background(PillAzure.copy(alpha = 0.35f)),
         ) {
             Icon(

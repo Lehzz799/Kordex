@@ -7,10 +7,14 @@
 
 package app.kordex.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +46,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -145,6 +151,7 @@ fun MoodAndGenresScreen(
                 items = moodAndGenres.orEmpty(),
                 key = { item -> "${item.title}:${item.endpoint.browseId}:${item.endpoint.params}" },
                 contentType = { "mood_genres_item" },
+                span = { GridItemSpan(maxLineSpan) },
             ) { item ->
                 MoodAndGenresButton(
                     title = item.title,
@@ -182,138 +189,54 @@ fun MoodAndGenresButton(
     modifier: Modifier = Modifier,
     artwork: MoodAndGenresArtworkState? = null,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    val base = remember(stripeColor) { Color(stripeColor) }
-    val artworkUrl = (artwork as? MoodAndGenresArtworkState.Available)?.url
-    val artworkModel = rememberMoodAndGenresArtworkModel(endpoint = endpoint, artworkUrl = artworkUrl)
-    val cardStart =
-        remember(base, colorScheme.primaryContainer) {
-            lerp(base, colorScheme.primaryContainer, 0.18f)
-        }
-    val cardEnd =
-        remember(base, colorScheme.surfaceContainerHighest) {
-            lerp(base, colorScheme.surfaceContainerHighest, 0.34f)
-        }
-    val coverStart =
-        remember(base, colorScheme.surface) {
-            lerp(base, colorScheme.surface, 0.28f)
-        }
-    val coverEnd =
-        remember(base, colorScheme.scrim) {
-            lerp(base, colorScheme.scrim, 0.2f)
-        }
-    val cardBrush =
-        remember(cardStart, cardEnd) {
-            Brush.linearGradient(
-                colors = listOf(cardStart, cardEnd),
-                start = Offset.Zero,
-                end = Offset(900f, 650f),
-            )
-        }
-    val coverBrush =
-        remember(coverStart, coverEnd) {
-            Brush.linearGradient(
-                colors = listOf(coverStart, coverEnd),
-                start = Offset.Zero,
-                end = Offset(360f, 360f),
-            )
-        }
-    val textScrimBrush =
-        remember(colorScheme.scrim) {
-            Brush.horizontalGradient(
-                colors =
-                    listOf(
-                        colorScheme.scrim.copy(alpha = 0.38f),
-                        colorScheme.scrim.copy(alpha = 0.18f),
-                        Color.Transparent,
-                    ),
-            )
-        }
+    val colors = MaterialTheme.colorScheme
+    val accent = lerp(Color(stripeColor), colors.primary, 0.12f)
+    val glass = lerp(Color(stripeColor), colors.surfaceContainerLow, 0.84f)
 
     Card(
         onClick = onClick,
         shape = MoodAndGenresButtonShape,
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        colors = CardDefaults.cardColors(containerColor = glass),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier =
             modifier
                 .height(MoodAndGenresButtonHeight),
     ) {
-        Box(
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .background(cardBrush),
+                    .padding(horizontal = 16.dp),
         ) {
             Box(
                 modifier =
                     Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 10.dp, end = 12.dp)
-                        .size(MoodAndGenresCoverSize)
-                        .clip(MoodAndGenresCoverShape)
-                        .background(coverBrush),
-            ) {
-                if (artworkModel != null) {
-                    AsyncImage(
-                        model = artworkModel,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .background(textScrimBrush),
+                        .size(width = 5.dp, height = 36.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(accent),
             )
+            Spacer(Modifier.width(14.dp))
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
-                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier =
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 16.dp, end = 92.dp, bottom = 16.dp),
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                painter = painterResource(R.drawable.arrow_forward),
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(20.dp),
             )
         }
     }
 }
 
-@Composable
-private fun rememberMoodAndGenresArtworkModel(
-    endpoint: BrowseEndpoint?,
-    artworkUrl: String?,
-): ImageRequest? {
-    if (artworkUrl.isNullOrBlank()) return null
+private val MoodAndGenresButtonShape = RoundedCornerShape(18.dp)
 
-    val context = LocalContext.current
-    val requestSizePx = with(LocalDensity.current) { MoodAndGenresArtworkRequestSize.roundToPx() }
-    val imageCacheKey =
-        remember(endpoint, artworkUrl) {
-            val endpointKey = endpoint?.moodAndGenresArtworkKey().orEmpty()
-            "mood_and_genres:$endpointKey:$artworkUrl"
-        }
-
-    return remember(context, artworkUrl, imageCacheKey, requestSizePx) {
-        ImageRequest
-            .Builder(context)
-            .data(artworkUrl)
-            .memoryCacheKey(imageCacheKey)
-            .diskCacheKey(imageCacheKey)
-            .diskCachePolicy(CachePolicy.ENABLED)
-            .size(requestSizePx)
-            .build()
-    }
-}
-
-private val MoodAndGenresButtonShape = RoundedCornerShape(24.dp)
-private val MoodAndGenresCoverShape = RoundedCornerShape(16.dp)
-private val MoodAndGenresCoverSize = 80.dp
-private val MoodAndGenresArtworkRequestSize = 80.dp
-
-val MoodAndGenresButtonHeight = 100.dp
+val MoodAndGenresButtonHeight = 68.dp

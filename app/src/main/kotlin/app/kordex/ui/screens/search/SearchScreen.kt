@@ -287,29 +287,36 @@ fun SearchScreen(
                                     )
                                 }
                             }
-                            itemsIndexed(
-                                items = currentState.data.moodAndGenres,
-                                key = { _, item -> "${item.title}:${item.endpoint.browseId}:${item.endpoint.params}" },
-                                contentType = { _, _ -> "mood_genres_item" },
-                            ) { index, item ->
-                                SearchGenreTile(
-                                    title = item.title,
-                                    stripeColor = item.stripeColor,
-                                    artwork = artwork[item.endpoint.moodAndGenresArtworkKey()],
-                                    tileIndex = index,
-                                    onClick = {
-                                        navController.navigate(
-                                            buildString {
-                                                append("youtube_browse/${android.net.Uri.encode(item.endpoint.browseId)}")
-                                                append("?genreTitle=${android.net.Uri.encode(item.title)}")
-                                                item.endpoint.params?.let { append("&params=${android.net.Uri.encode(it)}") }
+                            item(
+                                span = StaggeredGridItemSpan.FullLine,
+                                key = "search_explore_genres",
+                                contentType = "mood_genres_list",
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.animateItem(),
+                                ) {
+                                    currentState.data.moodAndGenres.forEachIndexed { index, item ->
+                                        SearchGenreTile(
+                                            title = item.title,
+                                            stripeColor = item.stripeColor,
+                                            artwork = artwork[item.endpoint.moodAndGenresArtworkKey()],
+                                            tileIndex = index,
+                                            onClick = {
+                                                navController.navigate(
+                                                    buildString {
+                                                        append("youtube_browse/${android.net.Uri.encode(item.endpoint.browseId)}")
+                                                        append("?genreTitle=${android.net.Uri.encode(item.title)}")
+                                                        item.endpoint.params?.let { append("&params=${android.net.Uri.encode(it)}") }
+                                                    },
+                                                ) {
+                                                    launchSingleTop = true
+                                                }
                                             },
-                                        ) {
-                                            launchSingleTop = true
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth().animateItem(),
-                                )
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
                             }
                         }
 

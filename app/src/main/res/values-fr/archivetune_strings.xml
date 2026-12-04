@@ -316,7 +316,6 @@
     <string name="import_csv_format">Fichier de playlist CSV</string>
     <string name="ai_api_key">Clé API</string>
     <string name="music_recognition_history_no_results_body">Essayez un autre morceau, un autre artiste, un autre album ou un autre code.</string>
-    <string name="about_lead_developer">Développeur principal</string>
     <string name="aod_customize_text_alignment">Alignement du texte</string>
     <string name="settings_lyrics_subtitle">Fournisseurs de paroles et traduction</string>
     <string name="aod_customize_sample_artist">Koiverse Ensemble</string>
@@ -331,14 +330,11 @@
     <string name="local_songs_scan_included_folders_desc">Analyser uniquement les morceaux stockés dans des dossiers dont le chemin d\'accès correspond à l\'un de ces chemins.</string>
     <string name="android_auto_sort_option_format">%1$s - %2$s</string>
     <string name="monthly_listeners">Auditeurs mensuels</string>
-    <string name="about_position_zion_huang">Créateur d\'InnerTune · À l\'origine de Metrolist, d\'ArchiveTune et d\'autres dérivés</string>
     <string name="aod_customize_subtitle">Forme, mise en page, commandes et style général</string>
     <string name="ai_provider">Fournisseur d\'IA</string>
     <string name="aod_shape_circle">Cercle</string>
     <string name="aod_customize_visibility">Visibilité</string>
-    <string name="about_position_mo_agamy">Cadre de base | Metrolist</string>
     <string name="aod_background_tonal_edge">Contraste de tons</string>
-    <string name="about_content_desc_donate">Faire un don</string>
     <string name="aod_customize_sample_duration">3:48</string>
     <string name="aod_customize_accent_style">Style d\'accent</string>
     <string name="ai_api_key_configured">Configuré</string>
@@ -351,7 +347,6 @@
     <string name="lyrics_share_style_deep_blur">Flou profond</string>
     <string name="aod_shape_pentagon">Pentagone</string>
     <string name="news_no_results_title">Aucun article correspondant</string>
-    <string name="about_archive_tune_team">L\'équipe</string>
     <string name="ai_api_testing">Test de connexion…</string>
     <string name="aod_customize_horizontal_padding">Remplissage horizontal</string>
     <string name="local_songs_scan_included_folders_empty">Tous les dossiers sont inclus.</string>
@@ -386,7 +381,6 @@
     <string name="storage_folder_selected_restart">Le dossier de stockage a été enregistré. L\'application redémarrera dans 3 secondes.</string>
     <string name="aod_customize_vertical_spacing">Espacement vertical</string>
     <string name="player_design_v8">Immersion prolongée</string>
-    <string name="news_tooltip_body">Vous avez des annonces non lues de la part des développeurs.</string>
     <string name="spotify_playlists">Playlist Spotify</string>
     <string name="aod_shape_sunny">Ensoleillé</string>
     <string name="import_m3u_format">Playlist audio M3U</string>
@@ -404,7 +398,6 @@
     <string name="aod_shape_heart">Cœur</string>
     <string name="year_in_music_plays_label">Nombre total de lectures</string>
     <string name="aod_position_top">En haut</string>
-    <string name="about_content_desc_telegram">Telegram</string>
     <string name="ai_provider_none">Aucun (désactivé)</string>
     <string name="news_error_title">Impossible de charger les actualités</string>
     <string name="android_auto_suggested_songs">Suggestions de titres</string>
@@ -415,7 +408,6 @@
     <string name="news_error_desc">Vérifiez votre connexion Internet et réessayez.</string>
     <string name="spotify_not_connected">Spotify n\'est pas connecté</string>
     <string name="settings_developer_options_subtitle">Fonctionnalités expérimentales et débogage</string>
-    <string name="about_position_lead_dev">Hein ?</string>
     <string name="aod_customize_controls">Commandes</string>
     <string name="storage_cache_cleared">Le cache a été vidé.</string>
     <string name="no_releases_found">Aucune publication trouvée</string>
@@ -434,10 +426,8 @@
     <string name="aod_customize_control_style">Style de contrôle</string>
     <string name="aod_background_ambient_glow">Lueur d\'ambiance</string>
     <string name="aod_alignment_end">Fin</string>
-    <string name="about_contributors">Contributeurs</string>
     <string name="aod_customize_dp_value">%1$d jour</string>
     <string name="settings_about_subtitle">Informations sur l\'application, licences et contributeurs</string>
-    <string name="about_respecter">Respecter</string>
     <string name="ai_integration_desc">Configurer la traduction par IA et les automatisations personnalisées pour les utilisateurs.</string>
     <string name="singles">Singles</string>
     <string name="aod_customize_layout">Mise en page</string>
@@ -445,19 +435,16 @@
     <string name="storage_location_sheet_title">Lieu de stockage</string>
     <string name="music_recognition_history_empty_title">Aucun titre n\'a encore été reconnu</string>
     <string name="ai_api_status_unknown">Non testé</string>
-    <string name="about_content_desc_website">Site web</string>
     <string name="new_releases">Nouveautés</string>
     <string name="aod_customize_background_style">Style d\'arrière-plan</string>
     <string name="news_author_on_date">%1$s · %2$s</string>
     <string name="news_loading">Chargement des actualités…</string>
-    <string name="about_content_desc_github">GitHub</string>
     <string name="ai_translation_menu">Traduction par IA</string>
     <string name="ep">EP</string>
     <string name="player_design_v9">Contenu étendu</string>
     <string name="aod_customize_show_time_labels">Afficher les horaires</string>
     <string name="aod_customize_sample_title">Archives de Minuit</string>
     <string name="aod_shape_cookie_6">Cookie 6</string>
-    <string name="about_content_desc_discord">Discord</string>
     <string name="lyrics_share_style_frosted_light">Lumière tamisée</string>
     <string name="aod_shape_triangle">Triangle</string>
     <string name="settings_content_subtitle">Langue, pays et paramètres de recommandation par défaut</string>
@@ -493,7 +480,7 @@
     <string name="year_in_music_empty_subtitle">Écoutez davantage de musique pendant %d et votre récapitulatif s\'affichera ici.</string>
     <string name="storage_location_free">%s libre</string>
     <string name="aod_customize_show_artist">Afficher l\'artiste</string>
-    <string name="storage_folder_not_writable">ArchiveTune ne peut pas enregistrer de fichiers de cache dans ce dossier.</string>
+    <string name="storage_folder_not_writable">Kordex ne peut pas enregistrer de fichiers de cache dans ce dossier.</string>
     <string name="ai_api_status_failed">L\'API a échoué. Veuillez réessayer après avoir mis à jour les paramètres.</string>
     <string name="storage_folder_unsupported">Ce dossier ne peut pas être utilisé par le cache multimédia basé sur des fichiers.</string>
     <string name="force_sync_on_switch_account">Forcer la synchronisation sur le compte Switch</string>
@@ -516,7 +503,6 @@
     <string name="external_service">Service externe</string>
     <string name="aod_customize_percent_value">%1$d%%</string>
     <string name="storage_cache_clear_failed">Impossible de vider le cache. Vérifiez l\'accès à la carte SD.</string>
-    <string name="news_tooltip_title">Nouvelles annonces</string>
     <string name="settings_backup_restore_subtitle">Exporter et récupérer les données personnelles de vos applications</string>
     <string name="aod_customize_show_album">Afficher l\'album</string>
     <string name="aod_customize_show_exit_button">Afficher le bouton « Quitter »</string>
@@ -526,11 +512,7 @@
     <string name="restore_corrupted">Le fichier de sauvegarde semble être corrompu et n\'a pas pu être lu.</string>
     <string name="restore_file_not_found">Impossible d\'ouvrir le fichier sélectionné.</string>
     <string name="restore_select_backup">Sélectionnez un fichier de sauvegarde à restaurer.</string>
-    <string name="about_license">LICENCE</string>
-    <string name="about_license_unknown">Licence inconnue</string>
-    <string name="about_position_developers">Développeur | Équipe</string>
-    <string name="about_position_yuki">dummy reze | Administrateur</string>
-    <string name="storage_cache_clear_warning">Laissez ArchiveTune ouvert pendant la suppression des fichiers de cache.</string>
+    <string name="storage_cache_clear_warning">Laissez Kordex ouvert pendant la suppression des fichiers de cache.</string>
     <string name="history_duration_desc">Durée minimale d\'écoute pour qu\'un morceau soit considéré comme écouté</string>
     <string name="history_duration_seconds">%1$s s</string>
     <string name="theme_import_failed_title">Impossible d\'importer le thème</string>
@@ -538,7 +520,6 @@
     <string name="theme_export_success">Thème exporté</string>
     <string name="theme_export_failed">Échec de l\'exportation</string>
     <string name="restore_invalid_file">Le fichier sélectionné n\'est pas une archive de sauvegarde valide.</string>
-    <string name="about_contributor_translation">Traduction par un Contributeur</string>
     <string name="theme_creator_title">Créateur de thèmes</string>
     <string name="block_artist">Bloquer l\'artiste</string>
     <string name="unblock_artist">Débloquer l\'artiste</string>
@@ -587,7 +568,7 @@
     <string name="aod_customize_auto_start_screen_off">Afficher l\'AOD lorsque l\'écran s\'éteint</string>
     <string name="aod_customize_auto_start_screen_off_desc">Afficher automatiquement l\'écran d\'ambiance AOD lorsque l\'écran s\'éteint pendant la lecture</string>
     <string name="aod_customize_screensaver_info_title">Écran de veille système (AOD en charge)</string>
-    <string name="aod_customize_screensaver_info_desc">Pour activer automatiquement AOD pendant la recharge ou lorsque l\'appareil est connecté à sa station d\'accueil, accédez aux Paramètres Android &gt; Affichage &gt; Écran de veille, puis sélectionnez ArchiveTune.</string>
+    <string name="aod_customize_screensaver_info_desc">Pour activer automatiquement AOD pendant la recharge ou lorsque l\'appareil est connecté à sa station d\'accueil, accédez aux Paramètres Android &gt; Affichage &gt; Écran de veille, puis sélectionnez Kordex.</string>
     <string name="aod_mode">Mode AOD</string>
     <string name="aod_customize_minimal_locked_view">Vue minimale verrouillée</string>
     <string name="aod_customize_touch_lock_desc">Empêche les contacts accidentels sur l\'écran AOD</string>
@@ -663,6 +644,6 @@
     <string name="arrange_library_chips">Trier les jetons de la bibliothèque</string>
     <string name="arrange_library_chips_desc">Choisissez l\'ordre d\'affichage des onglets dans votre bibliothèque</string>
     <string name="aod_customize_mode_enabled">Activer le mode AOD</string>
-    <string name="aod_customize_mode_enabled_desc">Autoriser ArchiveTune à afficher l\'écran du lecteur en mode permanent</string>
+    <string name="aod_customize_mode_enabled_desc">Autoriser Kordex à afficher l\'écran du lecteur en mode permanent</string>
     <string name="ai_provider_openrouter">OpenRouter</string>
 </resources>

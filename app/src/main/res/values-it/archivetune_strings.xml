@@ -307,8 +307,6 @@
     <string name="news_no_results_title">Non ci sono articoli che corrispondono alla ricerca</string>
     <string name="news_no_results_desc">Prova un nuovo termine di ricerca.</string>
     <string name="news_important_badge">Importante</string>
-    <string name="news_tooltip_title">Novità</string>
-    <string name="news_tooltip_body">Hai dei messaggi non letti dagli sviluppatori.</string>
     <string name="news_author_on_date">%1$s · %2$s</string>
     <plurals name="news_article_count">
         <item quantity="one">%d articolo</item>

@@ -92,8 +92,6 @@
     <string name="news_no_results_title">کوئی مماثل اشتہارات نہیں</string>
     <string name="news_no_results_desc">کوئی دوسری تلاش کی کوشش کیجیے۔</string>
     <string name="news_important_badge">اہم</string>
-    <string name="news_tooltip_title">نئے اعلانات</string>
-    <string name="news_tooltip_body">آپ نے مہیا کار کی جانب سے اعلانات ابھی تک نہیں پڑھے۔</string>
     <string name="news_author_on_date">%1$s · %2$s</string>
     <plurals name="news_article_count">
         <item quantity="one">‫%d اشتہار</item>
@@ -106,7 +104,7 @@
     <string name="aod_customize_entry_desc">ہمیشہ-جاری سکرین کو حسب ضرورت بنائیے</string>
     <string name="aod_customize_preview">زندہ پیش نظارہ</string>
     <string name="aod_customize_mode_enabled">‫AOD اسلوب فاعل</string>
-    <string name="aod_customize_mode_enabled_desc">‫ArchiveTune کو ہمیشہ-جاری سازندہ سکرین دکھانے کی اجازت دیجیے</string>
+    <string name="aod_customize_mode_enabled_desc">‫Kordex کو ہمیشہ-جاری سازندہ سکرین دکھانے کی اجازت دیجیے</string>
     <string name="aod_customize_visibility">روئیت</string>
     <string name="aod_customize_show_thumbnail">تھمب نیل دکھایا جائے</string>
     <string name="aod_customize_show_artist">کلاکار دکھایا جائے</string>

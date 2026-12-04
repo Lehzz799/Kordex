@@ -152,7 +152,9 @@ object DiscordImageResolver {
             }
 
             "appicon" -> {
-                "https://raw.githubusercontent.com/rukamori/ArchiveTune/main/fastlane/metadata/android/en-US/images/icon.png"
+                resolvedImages.thumbnailResolvedId
+                    ?: resolvedImages.thumbnailOriginalUrl
+                    ?: song.song.thumbnailUrl?.asHttpUrl()
             }
 
             "custom" -> {

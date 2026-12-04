@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Foreground Kordex v6 "KX Monogram":
+     Letterform chunky navy di atas pale
+     Bentuk tegas satu warna, potongan ujung rata.
+     K = navy #173F56 (kiri), X = azure #38BDF8 (kanan, menimpa K). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- HURUF K (navy) -->
+    <group>
+        <!-- Batang K -->
+        <path
+            android:fillColor="#173F56"
+            android:pathData="M26,28 h12 v52 h-12 z" />
+        <!-- Lengan atas K -->
+        <path
+            android:fillColor="#173F56"
+            android:pathData="M38,44 L60,28 L73,28 L47,50 L38,50 Z" />
+        <!-- Kaki bawah K -->
+        <path
+            android:fillColor="#173F56"
+            android:pathData="M38,51 L46,51 L74,80 L60,80 L38,58 Z" />
+    </group>
+
+    <!-- HURUF X (azure, di atas K) -->
+    <group>
+        <!-- Diagonal turun X -->
+        <path
+            android:fillColor="#38BDF8"
+            android:pathData="M63.2,38.8 L89.2,64.8 L82.8,71.2 L56.8,45.2 Z" />
+        <!-- Diagonal naik X -->
+        <path
+            android:fillColor="#38BDF8"
+            android:pathData="M56.8,64.8 L82.8,38.8 L89.2,45.2 L63.2,71.2 Z" />
+    </group>
+</vector>

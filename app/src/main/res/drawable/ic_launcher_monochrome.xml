@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Versi monochrome buat themed icons (Android 13+).
+     Satu warna — sistem yang mewarnai ulang ngikutin wallpaper. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <group>
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M26,28 h12 v52 h-12 z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M38,44 L60,28 L73,28 L47,50 L38,50 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M38,51 L46,51 L74,80 L60,80 L38,58 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M63.2,38.8 L89.2,64.8 L82.8,71.2 L56.8,45.2 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M56.8,64.8 L82.8,38.8 L89.2,45.2 L63.2,71.2 Z" />
+    </group>
+</vector>
