@@ -58,6 +58,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -406,12 +407,13 @@ object PhotoPosterBitmapLoader {
             else -> Uri.parse(this)
         }
 
-    private fun openPhotoStream(context: Context, uri: Uri) =
-        if (uri.scheme == "file") {
+    private fun openPhotoStream(context: Context, uri: Uri): InputStream? {
+        return if (uri.scheme == "file") {
             File(uri.path ?: return null).inputStream()
         } else {
             context.contentResolver.openInputStream(uri)
         }
+    }
 
     private fun readExifRotation(context: Context, uri: Uri): Float {
         return runCatching {
