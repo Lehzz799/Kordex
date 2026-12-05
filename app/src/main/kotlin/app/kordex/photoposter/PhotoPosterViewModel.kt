@@ -108,7 +108,7 @@ class PhotoPosterViewModel
 
         private var assets: PhotoPosterRenderAssets? = null
         private var renderer: PhotoPosterRenderer? = null
-        private val segmenter = SubjectSegmenter()
+        private val segmenter = SubjectSegmenter(context)
 
         @Volatile
         private var liveFrameRendering = false

@@ -5,8 +5,10 @@
  * unbundled model): artifact
  * `com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1`.
  *
- * The model is downloaded by Google Play services. If it is not on the
- * device yet, [SubjectSegmenter.segment] fails with a typed
+ * The model is downloaded by Google Play services. Before every
+ * segmentation call, [SubjectSegmenter] checks model availability via the
+ * Play services ModuleInstall API: if the module is missing it kicks off
+ * the download (requestInstall) and fails with a typed
  * [SubjectSegmentationException] of kind
  * [SegmentationErrorKind.MODEL_NOT_READY] — there is deliberately NO fake
  * fallback cutout, so the UI can honestly tell the user to wait/retry.
@@ -19,13 +21,17 @@
 
 package app.kordex.photoposter
 
+import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
+import com.google.android.gms.common.moduleinstall.ModuleInstall
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
+import com.google.android.gms.tasks.Task
+import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -74,7 +80,7 @@ data class SegmentationResult(
  *
  * Usage:
  * ```
- * val segmenter = SubjectSegmenter()
+ * val segmenter = SubjectSegmenter(context)
  * try {
  *     val result = segmenter.segment(photoBitmap)
  *     // result.cutoutBitmap, result.maskBitmap
@@ -88,17 +94,14 @@ data class SegmentationResult(
  * Threading: ML Kit runs its own inference threads; the post-processing
  * (mask refinement) runs on [Dispatchers.Default].
  */
-class SubjectSegmenter {
+class SubjectSegmenter(
+    private val context: Context,
+) {
 
     private val segmenter by lazy {
-        val subjectOptions = SubjectSegmenterOptions.SubjectResultOptions.Builder()
-            .enableConfidenceMask()
-            .enableSubjectBitmap()
-            .build()
         val options = SubjectSegmenterOptions.Builder()
             .enableForegroundConfidenceMask()
             .enableForegroundBitmap()
-            .enableMultipleSubjects(subjectOptions)
             .build()
         SubjectSegmentation.getClient(options)
     }
@@ -139,49 +142,96 @@ class SubjectSegmenter {
         val height: Int,
     )
 
-    private suspend fun awaitSegmentation(inputImage: InputImage): RawSegmentation =
-        suspendCancellableCoroutine { continuation ->
-            segmenter.process(inputImage)
-                .addOnSuccessListener { result ->
-                    if (!continuation.isActive) return@addOnSuccessListener
-                    val confidence = result.foregroundConfidenceMask?.let { buffer ->
-                        val floats = FloatArray(buffer.remaining())
-                        buffer.duplicate().get(floats)
-                        floats
-                    }
-                    var foreground = result.foregroundBitmap
-                    if (foreground == null && result.subjects.isNotEmpty()) {
-                        // Compose the foreground from per-subject bitmaps.
-                        foreground = Bitmap.createBitmap(
-                            inputImage.width,
-                            inputImage.height,
-                            Bitmap.Config.ARGB_8888,
-                        )
-                        val canvas = Canvas(foreground)
-                        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-                        for (subject in result.subjects) {
-                            val bmp = subject.bitmap ?: continue
-                            canvas.drawBitmap(bmp, subject.startX.toFloat(), subject.startY.toFloat(), paint)
+    private suspend fun awaitSegmentation(inputImage: InputImage): RawSegmentation {
+        ensureModelReady()
+        return try {
+            suspendCancellableCoroutine { continuation ->
+                segmenter.process(inputImage)
+                    .addOnSuccessListener { result ->
+                        if (!continuation.isActive) return@addOnSuccessListener
+                        val confidence = result.foregroundConfidenceMask?.let { buffer ->
+                            val floats = FloatArray(buffer.remaining())
+                            buffer.duplicate().get(floats)
+                            floats
                         }
+                        continuation.resume(
+                            RawSegmentation(
+                                foregroundBitmap = result.foregroundBitmap,
+                                confidence = confidence,
+                                width = inputImage.width,
+                                height = inputImage.height,
+                            ),
+                        )
                     }
-                    continuation.resume(
-                        RawSegmentation(
-                            foregroundBitmap = foreground,
-                            confidence = confidence,
-                            width = inputImage.width,
-                            height = inputImage.height,
-                        ),
-                    )
-                }
-                .addOnFailureListener { error ->
-                    if (!continuation.isActive) return@addOnFailureListener
-                    continuation.resumeWithException(mapFailure(error))
-                }
+                    .addOnFailureListener { error ->
+                        if (!continuation.isActive) return@addOnFailureListener
+                        continuation.resumeWithException(mapFailure(error))
+                    }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SubjectSegmentationException) {
+            throw e
+        } catch (e: Exception) {
+            // Synchronous failures from getClient/process (e.g. the raw NPE
+            // the beta library throws when its model is missing) must never
+            // escape unmapped.
+            throw mapFailure(e)
+        }
+    }
+
+    /**
+     * Model-readiness gate. The ML Kit client implements OptionalModuleApi,
+     * so Play services can report/install its model module explicitly
+     * instead of letting process() fail deep inside the beta library.
+     * If the module is missing we start the download and report
+     * MODEL_NOT_READY so the user can simply retry in a moment.
+     */
+    private suspend fun ensureModelReady() {
+        val moduleInstallClient = try {
+            ModuleInstall.getClient(context)
+        } catch (e: Exception) {
+            throw mapFailure(e)
+        }
+        val available = try {
+            awaitTask(moduleInstallClient.areModulesAvailable(segmenter)).areModulesAvailable()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw mapFailure(e)
+        }
+        if (available) return
+        val request = ModuleInstallRequest.newBuilder()
+            .addApi(segmenter)
+            .build()
+        try {
+            awaitTask(moduleInstallClient.requestInstall(request))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw mapFailure(e)
+        }
+        throw SubjectSegmentationException(
+            SegmentationErrorKind.MODEL_NOT_READY,
+            "Model segmentasi sedang diunduh. Coba lagi sebentar lagi.",
+        )
+    }
+
+    /** Suspend bridge for Play services Tasks, same style as the ML Kit call above. */
+    private suspend fun <T> awaitTask(task: Task<T>): T =
+        suspendCancellableCoroutine { continuation ->
+            task.addOnSuccessListener { result ->
+                if (continuation.isActive) continuation.resume(result)
+            }
+            task.addOnFailureListener { error ->
+                if (continuation.isActive) continuation.resumeWithException(error)
+            }
         }
 
     private fun mapFailure(error: Exception): SubjectSegmentationException {
         val text = (error.message ?: "").lowercase()
-        val looksLikeModelMissing = text.contains("download") ||
+        val looksLikeModelMissing = (error is MlKitException && error.errorCode == MlKitException.UNAVAILABLE) ||
+            text.contains("download") ||
             text.contains("not available") ||
             text.contains("unavailable") ||
             text.contains("no model") ||
@@ -193,9 +243,11 @@ class SubjectSegmenter {
                 error,
             )
         } else {
+            // Never surface the raw (often English / NPE) message to the UI;
+            // the original error stays attached as the cause for logging.
             SubjectSegmentationException(
                 SegmentationErrorKind.SEGMENTATION_FAILED,
-                error.message ?: "Segmentasi subjek gagal.",
+                "Segmentasi subjek gagal. Coba lagi dengan foto lain.",
                 error,
             )
         }
