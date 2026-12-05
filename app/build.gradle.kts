@@ -71,6 +71,12 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
 
+        // Phones only: ship ARM native libs (incl. the bundled ML Kit segmentation
+        // engine). x86/x86_64 are emulator-only and added ~40 MB of dead weight.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+
         val lastfmApiKey =
             localProperties.getProperty("LASTFM_API_KEY")
                 ?: System.getenv("LASTFM_API_KEY")
