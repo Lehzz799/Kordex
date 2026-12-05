@@ -126,7 +126,7 @@ data class SparkleState(
  * [photoUri] is the user's ORIGINAL photo as a URI string (`content://` from
  * the photo picker, or a `file://`/path reference). The engine never writes
  * back to it; exporters decode it at the resolution they need.
- * [cards] holds 1..4 song cards. [mode] decides still vs live export.
+ * [cards] holds 3..5 song cards. [mode] decides still vs live export.
  */
 data class PosterProject(
     val photoUri: String,
@@ -136,11 +136,14 @@ data class PosterProject(
 ) {
     init {
         require(photoUri.isNotBlank()) { "photoUri must not be blank" }
-        require(cards.size in 1..MAX_CARDS) { "a poster needs 1..$MAX_CARDS cards, had ${cards.size}" }
+        require(cards.size in MIN_CARDS..MAX_CARDS) {
+            "a poster needs $MIN_CARDS..$MAX_CARDS cards, had ${cards.size}"
+        }
     }
 
     companion object {
-        const val MAX_CARDS: Int = 4
+        const val MIN_CARDS: Int = 3
+        const val MAX_CARDS: Int = 5
     }
 }
 
@@ -183,8 +186,35 @@ object PhotoPosterFactory {
             1 -> listOf(0.5f to 0.80f)
             2 -> listOf(0.5f to 0.68f, 0.5f to 0.84f)
             3 -> listOf(0.5f to 0.56f, 0.5f to 0.71f, 0.5f to 0.86f)
-            else -> listOf(0.5f to 0.46f, 0.5f to 0.60f, 0.5f to 0.74f, 0.5f to 0.88f)
+            4 -> listOf(0.5f to 0.46f, 0.5f to 0.60f, 0.5f to 0.74f, 0.5f to 0.88f)
+            5 -> listOf(0.5f to 0.40f, 0.5f to 0.52f, 0.5f to 0.64f, 0.5f to 0.76f, 0.5f to 0.88f)
+            else -> listOf(0.5f to 0.40f, 0.5f to 0.52f, 0.5f to 0.64f, 0.5f to 0.76f, 0.5f to 0.88f)
         }
+
+    /**
+     * Default song selection for a new project: starts with [current] (the
+     * song that is playing, if any), then appends [candidates] in order,
+     * deduped by [PosterSong.id], stopping at [PosterProject.MAX_CARDS].
+     * Exists so a new project starts with at least [PosterProject.MIN_CARDS]
+     * cards whenever the library provides at least that many distinct songs.
+     */
+    fun defaultSelection(
+        current: PosterSong?,
+        candidates: List<PosterSong>,
+    ): List<PosterSong> {
+        val result = mutableListOf<PosterSong>()
+        val seenIds = mutableSetOf<String>()
+        fun append(song: PosterSong) {
+            if (result.size >= PosterProject.MAX_CARDS) return
+            if (seenIds.add(song.id)) result.add(song)
+        }
+        if (current != null) append(current)
+        for (candidate in candidates) {
+            if (result.size >= PosterProject.MAX_CARDS) break
+            append(candidate)
+        }
+        return result
+    }
 
     fun newProject(
         photoUri: String,
@@ -193,8 +223,8 @@ object PhotoPosterFactory {
         sparkleCount: Int = DEFAULT_SPARKLE_COUNT,
         random: Random = Random.Default,
     ): PosterProject {
-        require(songs.size in 1..PosterProject.MAX_CARDS) {
-            "a poster needs 1..${PosterProject.MAX_CARDS} songs, had ${songs.size}"
+        require(songs.size in PosterProject.MIN_CARDS..PosterProject.MAX_CARDS) {
+            "a poster needs ${PosterProject.MIN_CARDS}..${PosterProject.MAX_CARDS} songs, had ${songs.size}"
         }
         val positions = defaultCardPositions(songs.size)
         val cards = songs.mapIndexed { index, song ->

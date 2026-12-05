@@ -30,6 +30,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -171,12 +172,43 @@ class PhotoPosterViewModel
                                 BackgroundInpainter.inpaint(photo, segmentation.maskBitmap)
                             }
 
-                        val project =
-                            PhotoPosterFactory.newProject(
-                                photoUri = uriString,
-                                songs = listOf(firstSong),
-                                mode = PosterMode.PHOTO,
+                        // Default selection: the playing song first, then
+                        // filled from recent songs (all songs as fallback)
+                        // so a new poster starts with at least MIN_CARDS
+                        // cards whenever the library has enough songs.
+                        val recentSongs =
+                            runCatching { database.recentSongs(limit = 50).first() }
+                                .getOrDefault(emptyList())
+                        val candidateSongs =
+                            if (recentSongs.isNotEmpty()) {
+                                recentSongs
+                            } else {
+                                runCatching { database.allSongs().first() }
+                                    .getOrDefault(emptyList())
+                            }
+                        val selection =
+                            PhotoPosterFactory.defaultSelection(
+                                current = firstSong,
+                                candidates = candidateSongs.map { it.toPosterSong() },
                             )
+                        val project =
+                            try {
+                                PhotoPosterFactory.newProject(
+                                    photoUri = uriString,
+                                    songs = selection,
+                                    mode = PosterMode.PHOTO,
+                                )
+                            } catch (e: IllegalArgumentException) {
+                                // Library has fewer distinct songs than
+                                // MIN_CARDS — fail honestly, never crash.
+                                _uiState.value =
+                                    PhotoPosterUiState.Failed(
+                                        "Poster butuh minimal ${PosterProject.MIN_CARDS} lagu, " +
+                                            "tapi lagu yang tersedia cuma ${selection.size}. " +
+                                            "Putar atau tambahkan lagu lain dulu ya.",
+                                    )
+                                return@launch
+                            }
 
                         _uiState.value =
                             PhotoPosterUiState.Processing("Memuat sampul lagu...")
@@ -191,9 +223,18 @@ class PhotoPosterViewModel
                         pendingPhotoUri = null
                         _uiState.value = PhotoPosterUiState.Ready(project)
                         renderPreviewNow(timeMs = 0L)
-                    } catch (e: Exception) {
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: SubjectSegmentationException) {
                         _uiState.value =
-                            PhotoPosterUiState.Failed(e.message ?: "Gagal memproses foto.")
+                            PhotoPosterUiState.Failed(segmentationMessage(e))
+                    } catch (e: Exception) {
+                        // Never surface a raw exception message (e.g. an ML Kit
+                        // NPE's) — the user gets a clean, generic explanation.
+                        _uiState.value =
+                            PhotoPosterUiState.Failed(
+                                "Gagal memproses foto. Coba foto lain atau coba lagi.",
+                            )
                     }
                 }
         }
@@ -210,7 +251,7 @@ class PhotoPosterViewModel
                 SegmentationErrorKind.INVALID_INPUT ->
                     "Foto ini tidak valid untuk segmentasi. Coba pilih foto lain."
                 SegmentationErrorKind.SEGMENTATION_FAILED ->
-                    e.message ?: "Segmentasi subjek gagal. Coba lagi."
+                    "Segmentasi subjek gagal. Coba lagi dengan foto lain."
             }
 
         // -- Editing ---------------------------------------------------------
@@ -288,7 +329,7 @@ class PhotoPosterViewModel
 
         fun removeCard(index: Int) {
             val ready = _uiState.value as? PhotoPosterUiState.Ready ?: return
-            if (ready.project.cards.size <= 1 || index !in ready.project.cards.indices) return
+            if (ready.project.cards.size <= PosterProject.MIN_CARDS || index !in ready.project.cards.indices) return
             updateProject { project ->
                 project.copy(cards = project.cards.filterIndexed { i, _ -> i != index })
             }
@@ -410,9 +451,9 @@ class PhotoPosterViewModel
                                         mimeType = StillImageFormat.PNG.mimeType,
                                     )
                             },
-                            onFailure = { error ->
+                            onFailure = {
                                 _exportState.value =
-                                    PhotoPosterExportState.Failed(error.message ?: "Ekspor gagal")
+                                    PhotoPosterExportState.Failed("Ekspor gagal. Coba lagi.")
                             },
                         )
                     } else {
@@ -436,9 +477,9 @@ class PhotoPosterViewModel
                                         mimeType = "video/mp4",
                                     )
                             },
-                            onFailure = { error ->
+                            onFailure = {
                                 _exportState.value =
-                                    PhotoPosterExportState.Failed(error.message ?: "Ekspor gagal")
+                                    PhotoPosterExportState.Failed("Ekspor gagal. Coba lagi.")
                             },
                         )
                     }

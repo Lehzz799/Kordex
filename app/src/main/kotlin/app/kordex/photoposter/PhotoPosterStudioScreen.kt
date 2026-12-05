@@ -5,7 +5,7 @@
  * photo picker (PickVisualMedia — no broad storage permission), let the
  * engine segment the subject + inpaint the background, then edit a live
  * preview: song cards and sparkles are draggable on the preview, mode can
- * be Foto (still PNG) or Live (6 s MP4), up to 4 cards, then export with
+ * be Foto (still PNG) or Live (6 s MP4), 3 to 5 cards, then export with
  * Save-to-Gallery / Share. Structure mirrors VideoLyricsStudioScreen.
  */
 
@@ -444,7 +444,7 @@ private fun PhotoPosterEditorContent(
 
         // Cards
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(text = "Kartu lagu (${project.cards.size}/4)", style = MaterialTheme.typography.labelLarge)
+            Text(text = "Kartu lagu (${project.cards.size}/${PosterProject.MAX_CARDS})", style = MaterialTheme.typography.labelLarge)
             project.cards.forEachIndexed { index, card ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -464,7 +464,7 @@ private fun PhotoPosterEditorContent(
                             maxLines = 1,
                         )
                     }
-                    if (project.cards.size > 1) {
+                    if (project.cards.size > PosterProject.MIN_CARDS) {
                         IconButton(onClick = { onRemoveCard(index) }) {
                             Icon(
                                 painter = painterResource(R.drawable.delete),
