@@ -205,7 +205,11 @@ class SubjectSegmenter(
             .addApi(segmenter)
             .build()
         try {
-            awaitTask(moduleInstallClient.requestInstall(request))
+            // Fire-and-forget: deferredInstall starts the module download in
+            // the background; the user is told to retry shortly either way.
+            // (requestInstall does not exist on this play-services-base
+            // version's ModuleInstallClient; deferredInstall does.)
+            moduleInstallClient.deferredInstall(request)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
