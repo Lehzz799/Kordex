@@ -25,7 +25,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import com.google.android.gms.common.moduleinstall.ModuleInstall
-import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.common.InputImage
@@ -201,15 +200,13 @@ class SubjectSegmenter(
             throw mapFailure(e)
         }
         if (available) return
-        val request = ModuleInstallRequest.newBuilder()
-            .addApi(segmenter)
-            .build()
         try {
             // Fire-and-forget: deferredInstall starts the module download in
             // the background; the user is told to retry shortly either way.
-            // (requestInstall does not exist on this play-services-base
-            // version's ModuleInstallClient; deferredInstall does.)
-            moduleInstallClient.deferredInstall(request)
+            // On this play-services-base version, deferredInstall takes the
+            // OptionalModuleApi directly (no requestInstall/ModuleInstallRequest
+            // consumer exists in ModuleInstallClient yet).
+            moduleInstallClient.deferredInstall(segmenter)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
