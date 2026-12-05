@@ -83,7 +83,7 @@ data class PosterCardState(
     val x: Float,
     val y: Float,
     val progress: Float = 0f,
-    /** Card width as a fraction of poster width (0.4f..0.95f sensible). */
+    /** Card width as a fraction of poster width (portrait cards: ~0.34f). */
     val widthFraction: Float = DEFAULT_WIDTH_FRACTION,
 ) {
     init {
@@ -94,7 +94,7 @@ data class PosterCardState(
     }
 
     companion object {
-        const val DEFAULT_WIDTH_FRACTION: Float = 0.78f
+        const val DEFAULT_WIDTH_FRACTION: Float = 0.34f
     }
 }
 
@@ -102,14 +102,15 @@ data class PosterCardState(
  * One glowing 4-point sparkle.
  *
  * [x]/[y] are NORMALISED centre coordinates (0f..1f). [size] is the sparkle's
- * full diameter as a fraction of poster WIDTH (0.02f..0.12f sensible).
+ * full diameter as a fraction of poster WIDTH (0.018f..0.045f sensible —
+ * sparkles are soft glows, kept deliberately small).
  * [phase] is the twinkle phase 0f..1f (one full twinkle cycle); the renderer
  * combines it with the time parameter so every sparkle twinkles out of sync.
  */
 data class SparkleState(
     val x: Float,
     val y: Float,
-    val size: Float = 0.055f,
+    val size: Float = 0.03f,
     val phase: Float = 0f,
 ) {
     init {
@@ -159,7 +160,7 @@ data class PosterProject(
  * Sparkle randomness is initialised HERE, once, when a project is created:
  * [randomSparkles] scatters [count] sparkles over the poster with a bias
  * toward the upper two-thirds (where they read best over a photo), random
- * sizes in 0.035f..0.085f of poster width, and uniformly random twinkle
+ * sizes in 0.018f..0.045f of poster width, and uniformly random twinkle
  * phases. The editor may then drag/resize them like cards; the renderer is
  * fully deterministic given the resulting [PosterProject] state, so still
  * and live exports of the same project always agree.
@@ -180,21 +181,29 @@ object PhotoPosterFactory {
                 x = 0.06f + random.nextFloat() * 0.88f,
                 // Bias upward: sparkles clustered in the top 70% of the poster.
                 y = 0.05f + (random.nextFloat() * random.nextFloat()) * 0.75f + random.nextFloat() * 0.12f,
-                size = 0.035f + random.nextFloat() * 0.05f,
+                size = 0.018f + random.nextFloat() * 0.027f,
                 phase = random.nextFloat(),
             )
         }
     }
 
-    /** Sensible default card slots (normalised centres), top-to-bottom. */
+    /**
+     * Sensible default card slots (normalised centres) for the PORTRAIT
+     * cards: scattered AROUND the subject like the reference layout —
+     * upper-left, upper-right, lower-left, lower-right, plus centre-lower
+     * for the fifth — biased toward the sides so the subject's face (usually
+     * upper-centre in a portrait photo) stays clear. Card half-extents are
+     * ~0.17 of poster width and ~0.128 of poster height, so every slot
+     * below keeps the whole card on-canvas.
+     */
     fun defaultCardPositions(cardCount: Int): List<Pair<Float, Float>> =
         when (cardCount) {
-            1 -> listOf(0.5f to 0.80f)
-            2 -> listOf(0.5f to 0.68f, 0.5f to 0.84f)
-            3 -> listOf(0.5f to 0.56f, 0.5f to 0.71f, 0.5f to 0.86f)
-            4 -> listOf(0.5f to 0.46f, 0.5f to 0.60f, 0.5f to 0.74f, 0.5f to 0.88f)
-            5 -> listOf(0.5f to 0.40f, 0.5f to 0.52f, 0.5f to 0.64f, 0.5f to 0.76f, 0.5f to 0.88f)
-            else -> listOf(0.5f to 0.40f, 0.5f to 0.52f, 0.5f to 0.64f, 0.5f to 0.76f, 0.5f to 0.88f)
+            1 -> listOf(0.5f to 0.72f)
+            2 -> listOf(0.24f to 0.30f, 0.76f to 0.68f)
+            3 -> listOf(0.24f to 0.29f, 0.76f to 0.29f, 0.24f to 0.70f)
+            4 -> listOf(0.24f to 0.29f, 0.76f to 0.29f, 0.24f to 0.70f, 0.76f to 0.70f)
+            5 -> listOf(0.24f to 0.29f, 0.76f to 0.29f, 0.24f to 0.70f, 0.76f to 0.70f, 0.5f to 0.84f)
+            else -> listOf(0.24f to 0.29f, 0.76f to 0.29f, 0.24f to 0.70f, 0.76f to 0.70f, 0.5f to 0.84f)
         }
 
     /**

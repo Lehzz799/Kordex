@@ -1,26 +1,30 @@
 /*
  * Kordex — Poster Foto (Photo Poster)
  *
- * Subject segmentation via ML Kit Subject Segmentation (Play services,
- * unbundled model): artifact
- * `com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1`.
+ * Subject segmentation via ML Kit Selfie Segmentation with the model
+ * BUNDLED in the APK: artifact
+ * `com.google.mlkit:segmentation-selfie:16.0.0-beta6`.
  *
- * The model is downloaded by Google Play services. Before every
- * segmentation call, [SubjectSegmenter] checks model availability via the
- * Play services ModuleInstall API — but that check is ADVISORY only: if
- * the module is missing it kicks off the download (deferredInstall) and
- * then attempts segmentation anyway, because the availability answer is
- * not always reliable (process() can still succeed, or fail for its own
- * reasons). [SegmentationErrorKind.MODEL_NOT_READY] is only surfaced when
- * process() itself fails with a model-missing error. There is still NO
- * fake fallback cutout in here — when segmentation genuinely fails, the
- * caller (the studio ViewModel) degrades honestly to a poster without a
- * subject cutout and tells the user so.
+ * Why bundled: the previous engine (Play services Subject Segmentation)
+ * needed its model downloaded by Google Play services as an optional
+ * module, and on some devices (Jane's Redmi 8A Pro, Android 10) that
+ * module never becomes ready, so every poster degraded to the no-cutout
+ * fallback. The bundled model ships inside the APK and runs fully
+ * on-device — no download, no readiness gate, no Play services
+ * dependency. There is still NO fake fallback cutout in
+ * here: when segmentation genuinely fails, the caller (the studio
+ * ViewModel) degrades honestly to a poster without a subject cutout and
+ * tells the user so.
  *
- * For install-time download the app should declare
- *   <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES"
- *              android:value="subject_segment" />
- * in AndroidManifest.xml (a manifest change is outside this core wave).
+ * Mask semantics: in SINGLE_IMAGE_MODE the returned [SegmentationMask]
+ * has the same dimensions as the input image, and its buffer holds one
+ * byte per pixel — the foreground confidence as an unsigned value
+ * 0..255. (If a future library version ever returns a float buffer, the
+ * reader below detects the 4x size and reads floats instead.) The
+ * confidence feeds the SAME edge-refinement pipeline as before: the
+ * cutout is rebuilt from the SOURCE bitmap's pixels with the smoothed
+ * confidence as alpha — feather blur plus the smoothstep 0.32..0.68
+ * threshold curve — so edges stay neat and halo-free.
  */
 
 package app.kordex.photoposter
@@ -28,26 +32,21 @@ package app.kordex.photoposter
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.util.Log
-import com.google.android.gms.common.moduleinstall.ModuleInstall
-import com.google.android.gms.tasks.Task
-import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
-import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
+import com.google.mlkit.vision.segmentation.Segmentation
+import com.google.mlkit.vision.segmentation.SegmentationMask
+import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Why a segmentation call failed, in terms the UI can present honestly. */
 enum class SegmentationErrorKind {
-    /** The Play services model has not been downloaded yet. Retry later. */
-    MODEL_NOT_READY,
-
     /** Segmentation ran but found no foreground subject in the photo. */
     NO_SUBJECT_FOUND,
 
@@ -80,7 +79,7 @@ data class SegmentationResult(
 )
 
 /**
- * Thin suspend wrapper around ML Kit's `SubjectSegmenter`.
+ * Thin suspend wrapper around ML Kit's selfie `Segmenter`.
  *
  * Usage:
  * ```
@@ -88,8 +87,6 @@ data class SegmentationResult(
  * try {
  *     val result = segmenter.segment(photoBitmap)
  *     // result.cutoutBitmap, result.maskBitmap
- * } catch (e: SubjectSegmentationException) {
- *     // surface e.kind / e.message in the UI
  * } finally {
  *     segmenter.close()
  * }
@@ -99,15 +96,18 @@ data class SegmentationResult(
  * (mask refinement) runs on [Dispatchers.Default].
  */
 class SubjectSegmenter(
+    // Kept for call-site compatibility with the studio ViewModel; the
+    // bundled ML Kit client does not need a Context (the SDK initialises
+    // itself via its own provider).
+    @Suppress("unused")
     private val context: Context,
 ) {
 
     private val segmenter by lazy {
-        val options = SubjectSegmenterOptions.Builder()
-            .enableForegroundConfidenceMask()
-            .enableForegroundBitmap()
+        val options = SelfieSegmenterOptions.Builder()
+            .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
             .build()
-        SubjectSegmentation.getClient(options)
+        Segmentation.getClient(options)
     }
 
     /** Segments [bitmap] (rotation 0). See class docs for error semantics. */
@@ -118,58 +118,34 @@ class SubjectSegmenter(
                 "Foto kosong atau sudah tidak valid untuk segmentasi.",
             )
         }
-        return segment(InputImage.fromBitmap(bitmap, 0), bitmap)
-    }
-
-    /**
-     * Segments a pre-built [inputImage]. [sourceBitmap] must be the same
-     * image the [InputImage] was built from — ML Kit only returns masks and
-     * foreground bitmaps, and the refined cutout is rebuilt from the source
-     * pixels so its colours are the photo's own, never re-encoded.
-     */
-    suspend fun segment(inputImage: InputImage, sourceBitmap: Bitmap): SegmentationResult {
-        val raw = awaitSegmentation(inputImage)
-        return withContext(Dispatchers.Default) { refine(sourceBitmap, raw) }
+        val raw = awaitSegmentation(InputImage.fromBitmap(bitmap, 0))
+        return withContext(Dispatchers.Default) { refine(bitmap, raw) }
     }
 
     fun close() {
         runCatching { segmenter.close() }
     }
 
-    private companion object {
-        const val TAG: String = "PhotoPoster"
-    }
-
     // -- ML Kit call -------------------------------------------------------
 
     private data class RawSegmentation(
-        val foregroundBitmap: Bitmap?,
-        /** Per-pixel foreground confidence 0f..1f, row-major, or null. */
-        val confidence: FloatArray?,
+        /** Per-pixel foreground confidence 0f..1f, row-major, at mask resolution. */
+        val confidence: FloatArray,
         val width: Int,
         val height: Int,
     )
 
     private suspend fun awaitSegmentation(inputImage: InputImage): RawSegmentation {
-        ensureModelReady()
         return try {
             suspendCancellableCoroutine { continuation ->
                 segmenter.process(inputImage)
-                    .addOnSuccessListener { result ->
+                    .addOnSuccessListener { mask ->
                         if (!continuation.isActive) return@addOnSuccessListener
-                        val confidence = result.foregroundConfidenceMask?.let { buffer ->
-                            val floats = FloatArray(buffer.remaining())
-                            buffer.duplicate().get(floats)
-                            floats
+                        try {
+                            continuation.resume(mask.toRawSegmentation())
+                        } catch (e: Exception) {
+                            continuation.resumeWithException(mapFailure(e))
                         }
-                        continuation.resume(
-                            RawSegmentation(
-                                foregroundBitmap = result.foregroundBitmap,
-                                confidence = confidence,
-                                width = inputImage.width,
-                                height = inputImage.height,
-                            ),
-                        )
                     }
                     .addOnFailureListener { error ->
                         if (!continuation.isActive) return@addOnFailureListener
@@ -181,87 +157,74 @@ class SubjectSegmenter(
         } catch (e: SubjectSegmentationException) {
             throw e
         } catch (e: Exception) {
-            // Synchronous failures from getClient/process (e.g. the raw NPE
-            // the beta library throws when its model is missing) must never
+            // Synchronous failures from getClient/process must never
             // escape unmapped.
             throw mapFailure(e)
         }
     }
 
     /**
-     * Advisory model-readiness check. The ML Kit client implements
-     * OptionalModuleApi, so Play services can report/install its model
-     * module explicitly. If the module is missing we kick off the download
-     * via deferredInstall — but we do NOT block on it: segmentation is
-     * attempted anyway, because the availability answer is not always
-     * reliable (process() can still succeed, and when it can't, its own
-     * failure is mapped to MODEL_NOT_READY by [mapFailure]). Any failure
-     * of this check itself is logged and ignored: it is a hint, never a
-     * gate, so it can never be the reason a poster fails completely.
+     * Reads the mask's confidence buffer into a [RawSegmentation].
+     *
+     * Documented semantics (segmentation-selfie 16.0.0-beta6): one BYTE
+     * per pixel, unsigned foreground confidence 0..255, buffer laid out
+     * row-major at [SegmentationMask.getWidth] x [SegmentationMask.getHeight]
+     * (== input size in SINGLE_IMAGE_MODE). Defensive branch: if the
+     * buffer is exactly 4x the pixel count it is read as floats 0f..1f
+     * instead, so a library semantics change degrades gracefully rather
+     * than producing garbage masks.
      */
-    private suspend fun ensureModelReady() {
-        try {
-            val moduleInstallClient = ModuleInstall.getClient(context)
-            val available =
-                awaitTask(moduleInstallClient.areModulesAvailable(segmenter)).areModulesAvailable()
-            if (available) return
-            Log.i(TAG, "Segmentation model not installed yet; starting download, trying anyway")
-            // Fire-and-forget: deferredInstall starts the module download in
-            // the background; we then fall through and let process() try
-            // regardless. On this play-services-base version, deferredInstall
-            // takes the OptionalModuleApi directly (no requestInstall/
-            // ModuleInstallRequest consumer exists in ModuleInstallClient yet).
-            runCatching { moduleInstallClient.deferredInstall(segmenter) }
-                .onFailure { Log.w(TAG, "deferredInstall failed (advisory only)", it) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Model availability check failed (advisory only), continuing", e)
-        }
-    }
-
-    /** Suspend bridge for Play services Tasks, same style as the ML Kit call above. */
-    private suspend fun <T> awaitTask(task: Task<T>): T =
-        suspendCancellableCoroutine { continuation ->
-            task.addOnSuccessListener { result ->
-                if (continuation.isActive) continuation.resume(result)
-            }
-            task.addOnFailureListener { error ->
-                if (continuation.isActive) continuation.resumeWithException(error)
-            }
-        }
-
-    private fun mapFailure(error: Exception): SubjectSegmentationException {
-        val text = (error.message ?: "").lowercase()
-        val looksLikeModelMissing = (error is MlKitException && error.errorCode == MlKitException.UNAVAILABLE) ||
-            text.contains("download") ||
-            text.contains("not available") ||
-            text.contains("unavailable") ||
-            text.contains("no model") ||
-            text.contains("model") && text.contains("not")
-        return if (looksLikeModelMissing) {
-            SubjectSegmentationException(
-                SegmentationErrorKind.MODEL_NOT_READY,
-                "Model segmentasi belum siap di perangkat ini. Coba lagi sebentar lagi.",
-                error,
-            )
-        } else {
-            // Never surface the raw (often English / NPE) message to the UI;
-            // the original error stays attached as the cause for logging.
-            SubjectSegmentationException(
+    private fun SegmentationMask.toRawSegmentation(): RawSegmentation {
+        val maskWidth = width
+        val maskHeight = height
+        if (maskWidth <= 0 || maskHeight <= 0) {
+            throw SubjectSegmentationException(
                 SegmentationErrorKind.SEGMENTATION_FAILED,
-                "Segmentasi subjek gagal. Coba lagi dengan foto lain.",
-                error,
+                "Hasil segmentasi tidak valid.",
             )
         }
+        val pixelCount = maskWidth * maskHeight
+        val buffer = buffer.duplicate()
+        val base = buffer.position()
+        val remaining = buffer.remaining()
+        val confidence = FloatArray(pixelCount)
+        when {
+            remaining >= pixelCount * 4 -> {
+                val floats = buffer.asFloatBuffer()
+                val n = min(pixelCount, floats.remaining())
+                for (i in 0 until n) {
+                    confidence[i] = floats.get(i).coerceIn(0f, 1f)
+                }
+            }
+            remaining >= pixelCount -> {
+                for (i in 0 until pixelCount) {
+                    confidence[i] = (buffer.get(base + i).toInt() and 0xFF) / 255f
+                }
+            }
+            else -> throw SubjectSegmentationException(
+                SegmentationErrorKind.SEGMENTATION_FAILED,
+                "Hasil segmentasi tidak valid.",
+            )
+        }
+        return RawSegmentation(confidence, maskWidth, maskHeight)
     }
+
+    private fun mapFailure(error: Exception): SubjectSegmentationException =
+        // Never surface the raw (often English / NPE) message to the UI;
+        // the original error stays attached as the cause for logging.
+        SubjectSegmentationException(
+            SegmentationErrorKind.SEGMENTATION_FAILED,
+            "Segmentasi subjek gagal. Coba lagi dengan foto lain.",
+            error,
+        )
 
     // -- Edge refinement ---------------------------------------------------
     //
     // ML Kit's raw mask is effectively binary at display scale: pasted raw it
     // shows jaggies and a light halo of background pixels around hair/edges.
-    // Refinement pipeline:
-    //   1. confidence (or foreground-bitmap alpha) -> alpha map 0..255
+    // Refinement pipeline (unchanged from the subject-segmentation era):
+    //   1. confidence -> alpha map 0..255 (scaled to source resolution
+    //      first if the mask ever comes back at a different size)
     //   2. small box blur of the alpha map (feather, radius ~0.15% of width)
     //   3. alpha threshold curve: smoothstep between 0.32 and 0.68 pulls
     //      semi-transparent fringe pixels toward 0 or 1, killing the halo
@@ -274,48 +237,42 @@ class SubjectSegmenter(
         val h = source.height
         val pixelCount = w * h
 
-        val confidence = raw.confidence
-        val alpha = IntArray(pixelCount)
-        if (confidence != null && confidence.size == pixelCount) {
-            var subjectPixels = 0
-            for (i in 0 until pixelCount) {
-                val c = confidence[i].coerceIn(0f, 1f)
-                alpha[i] = (c * 255f).roundToInt()
-                if (c > 0.5f) subjectPixels++
-            }
-            if (subjectPixels < pixelCount / 1000) {
-                throw SubjectSegmentationException(
-                    SegmentationErrorKind.NO_SUBJECT_FOUND,
-                    "Tidak ada subjek yang terdeteksi di foto ini.",
-                )
-            }
-        } else {
-            // Fall back to the foreground bitmap's own alpha channel.
-            val fg = raw.foregroundBitmap
-                ?: throw SubjectSegmentationException(
-                    SegmentationErrorKind.SEGMENTATION_FAILED,
-                    "Hasil segmentasi tidak berisi mask maupun bitmap subjek.",
-                )
-            val scaledFg = if (fg.width == w && fg.height == h) {
-                fg
+        // Normalise the confidence map to the source resolution. In
+        // SINGLE_IMAGE_MODE the mask already matches the input; the scale
+        // path exists so a differently-sized mask can never corrupt the
+        // pipeline (the confidence is rasterised into a grayscale bitmap
+        // and bilinearly scaled, then read back).
+        val confidence: FloatArray =
+            if (raw.width == w && raw.height == h) {
+                raw.confidence
             } else {
-                Bitmap.createScaledBitmap(fg, w, h, true)
+                val maskPixels = IntArray(raw.width * raw.height)
+                for (i in maskPixels.indices) {
+                    val a = (raw.confidence[i].coerceIn(0f, 1f) * 255f).roundToInt()
+                    maskPixels[i] = Color.argb(a, a, a, a)
+                }
+                val small = Bitmap.createBitmap(raw.width, raw.height, Bitmap.Config.ARGB_8888)
+                small.setPixels(maskPixels, 0, raw.width, 0, 0, raw.width, raw.height)
+                val scaled = Bitmap.createScaledBitmap(small, w, h, true)
+                small.recycle()
+                val scaledPixels = IntArray(pixelCount)
+                scaled.getPixels(scaledPixels, 0, w, 0, 0, w, h)
+                scaled.recycle()
+                FloatArray(pixelCount) { Color.alpha(scaledPixels[it]) / 255f }
             }
-            val fgPixels = IntArray(pixelCount)
-            scaledFg.getPixels(fgPixels, 0, w, 0, 0, w, h)
-            var subjectPixels = 0
-            for (i in 0 until pixelCount) {
-                val a = Color.alpha(fgPixels[i])
-                alpha[i] = a
-                if (a > 127) subjectPixels++
-            }
-            if (scaledFg !== fg) scaledFg.recycle()
-            if (subjectPixels < pixelCount / 1000) {
-                throw SubjectSegmentationException(
-                    SegmentationErrorKind.NO_SUBJECT_FOUND,
-                    "Tidak ada subjek yang terdeteksi di foto ini.",
-                )
-            }
+
+        val alpha = IntArray(pixelCount)
+        var subjectPixels = 0
+        for (i in 0 until pixelCount) {
+            val c = confidence[i].coerceIn(0f, 1f)
+            alpha[i] = (c * 255f).roundToInt()
+            if (c > 0.5f) subjectPixels++
+        }
+        if (subjectPixels < pixelCount / 1000) {
+            throw SubjectSegmentationException(
+                SegmentationErrorKind.NO_SUBJECT_FOUND,
+                "Tidak ada subjek yang terdeteksi di foto ini.",
+            )
         }
 
         // Feather: blur the alpha map (stored in a grayscale bitmap so the

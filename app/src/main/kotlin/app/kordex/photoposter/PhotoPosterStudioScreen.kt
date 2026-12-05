@@ -498,11 +498,14 @@ private fun PhotoPosterEditorContent(
                                     current.cards.indices.reversed().firstOrNull { i ->
                                         val card = current.cards[i]
                                         val cardW = card.widthFraction
-                                        // Card height fraction: width * 0.205 aspect,
+                                        // Card height fraction: width * 4:3 aspect,
                                         // converted from width- to height-normalised.
+                                        // The rendered card is also ROTATED a few
+                                        // degrees; a slightly generous axis-aligned
+                                        // box (x1.15) covers the rotated corners.
                                         val cardH = cardW * CARD_ASPECT * (w / h)
-                                        kotlin.math.abs(nx - card.x) <= cardW / 2f &&
-                                            kotlin.math.abs(ny - card.y) <= cardH / 2f
+                                        kotlin.math.abs(nx - card.x) <= cardW / 2f * HIT_BOX_GENEROSITY &&
+                                            kotlin.math.abs(ny - card.y) <= cardH / 2f * HIT_BOX_GENEROSITY
                                     }
                                 if (cardIndex != null) {
                                     val card = current.cards[cardIndex]
@@ -803,5 +806,9 @@ private fun PhotoPosterEditorContent(
     }
 }
 
-private const val CARD_ASPECT: Float = 0.205f
+/** Must match PhotoPosterRenderer's portrait card aspect (height = width * 4/3). */
+private const val CARD_ASPECT: Float = 4f / 3f
+
+/** Hit-box slack so the rotated cards' corners stay grabbable. */
+private const val HIT_BOX_GENEROSITY: Float = 1.15f
 private const val SPARKLE_HIT_RADIUS: Float = 0.09f

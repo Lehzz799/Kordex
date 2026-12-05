@@ -4,8 +4,8 @@
  * ViewModel for the Poster Foto studio. The studio is opened from a
  * LOCAL playlist (route photo_poster_studio/{playlistId}); the flow is:
  *   pick 3..5 songs from that playlist -> pick a photo -> pipeline:
- *   decode (PhotoPosterBitmapLoader) -> ML Kit subject segmentation
- *   (SubjectSegmenter) -> background inpainting (BackgroundInpainter,
+ *   decode (PhotoPosterBitmapLoader) -> ML Kit selfie segmentation
+ *   (SubjectSegmenter, bundled model) -> background inpainting (BackgroundInpainter,
  *   Dispatchers.Default) -> render assets + a PosterProject whose cards
  *   are the picked songs, in pick order.
  *
@@ -13,7 +13,7 @@
  * query LocalPlaylistViewModel is built on — mapped to PosterSong at
  * this boundary via PlaylistSong.song (the Room Song relation model).
  * If segmentation (or the inpainting after it) fails — ML Kit's beta
- * subject segmentation is unreliable on some devices, e.g. Android 10 —
+ * selfie segmentation can still fail on some photos/devices —
  * processing does NOT fail: the poster is built in an honest fallback
  * mode (original photo as the full background, no subject cutout, no
  * inpainting; [PosterProject.subjectCutoutAvailable] = false) and the
@@ -336,10 +336,6 @@ class PhotoPosterViewModel
 
         private fun segmentationMessage(e: SubjectSegmentationException): String =
             when (e.kind) {
-                SegmentationErrorKind.MODEL_NOT_READY ->
-                    "Model segmentasi belum siap di perangkat ini. " +
-                        "Modelnya diunduh Google Play services di latar belakang — " +
-                        "tunggu sebentar lalu coba lagi."
                 SegmentationErrorKind.NO_SUBJECT_FOUND ->
                     "Tidak ada subjek yang terdeteksi di foto ini. " +
                         "Coba foto dengan subjek yang lebih jelas di depan latar."

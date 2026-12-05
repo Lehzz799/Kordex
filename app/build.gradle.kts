@@ -275,8 +275,10 @@ dependencies {
     implementation(libs.coil.gif)
     implementation(libs.coil.network.okhttp)
 
-    // Poster Foto: ML Kit Subject Segmentation (Play services, unbundled model)
-    implementation(libs.play.services.mlkit.subject.segmentation)
+    // Poster Foto: ML Kit Selfie Segmentation (model bundled in the APK,
+    // no Play services download — works on devices where the unbundled
+    // subject-segmentation module never becomes ready)
+    implementation(libs.mlkit.segmentation.selfie)
 
     implementation(libs.shimmer)
 
