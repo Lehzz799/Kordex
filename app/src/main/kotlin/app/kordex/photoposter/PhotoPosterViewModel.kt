@@ -1,27 +1,30 @@
 /*
  * Kordex — Poster Foto (Photo Poster)
  *
- * ViewModel for the Poster Foto studio. Pipeline on photo pick:
+ * ViewModel for the Poster Foto studio. The studio is opened from a
+ * LOCAL playlist (route photo_poster_studio/{playlistId}); the flow is:
+ *   pick 3..5 songs from that playlist -> pick a photo -> pipeline:
  *   decode (PhotoPosterBitmapLoader) -> ML Kit subject segmentation
  *   (SubjectSegmenter) -> background inpainting (BackgroundInpainter,
- *   Dispatchers.Default) -> render assets + a default PosterProject whose
- *   first card is the currently playing song.
+ *   Dispatchers.Default) -> render assets + a PosterProject whose cards
+ *   are the picked songs, in pick order.
  *
- * The current song arrives exactly the way VideoLyricsViewModel receives
- * it: the screen collects LocalPlayerConnection.mediaMetadata and calls
- * [setCurrentSong]. If segmentation (or the inpainting after it) fails —
- * ML Kit's beta subject segmentation is unreliable on some devices, e.g.
- * Android 10 — processing does NOT fail: the poster is built in an honest
- * fallback mode (original photo as the full background, no subject
- * cutout, no inpainting; [PosterProject.subjectCutoutAvailable] = false)
- * and the editor shows a notice saying so. No fake cutout is ever
- * fabricated. Every processing stage logs its failures to Logcat under
- * the "PhotoPoster" tag with the stage name; the UI only ever shows
- * clean Indonesian messages.
+ * Playlist songs come from MusicDatabase.playlistSongs — the same DAO
+ * query LocalPlaylistViewModel is built on — mapped to PosterSong at
+ * this boundary via PlaylistSong.song (the Room Song relation model).
+ * If segmentation (or the inpainting after it) fails — ML Kit's beta
+ * subject segmentation is unreliable on some devices, e.g. Android 10 —
+ * processing does NOT fail: the poster is built in an honest fallback
+ * mode (original photo as the full background, no subject cutout, no
+ * inpainting; [PosterProject.subjectCutoutAvailable] = false) and the
+ * editor shows a notice saying so. No fake cutout is ever fabricated.
+ * Every processing stage logs its failures to Logcat under the
+ * "PhotoPoster" tag with the stage name; the UI only ever shows clean
+ * Indonesian messages.
  *
- * Song picker source: MusicDatabase.recentSongs (Room, most recently
- * played first — the same DAO the History screen is built on), falling
- * back to MusicDatabase.allSongs when there is no play history yet.
+ * The editor's add-card picker draws from the same playlist's songs
+ * (excluding songs already on cards); removal keeps at least
+ * [PosterProject.MIN_CARDS] cards.
  */
 
 package app.kordex.photoposter
@@ -30,10 +33,10 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.util.Log
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.kordex.db.MusicDatabase
-import app.kordex.models.MediaMetadata
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -50,7 +53,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 sealed interface PhotoPosterUiState {
-    /** No photo chosen yet — show the picker prompt. */
+    /** The playlist's songs are still loading — show a spinner. */
+    data object LoadingSongs : PhotoPosterUiState
+
+    /**
+     * First step: pick [PosterProject.MIN_CARDS]..[PosterProject.MAX_CARDS]
+     * songs from the playlist. [songs] is every song in the playlist (in
+     * playlist order); [selectedIds] holds the picked song ids in pick
+     * order — that order becomes the card order.
+     */
+    data class PickSongs(
+        val songs: List<PosterSong>,
+        val selectedIds: List<String>,
+    ) : PhotoPosterUiState
+
+    /** Songs confirmed, no photo chosen yet — show the photo picker prompt. */
     data object NeedPhoto : PhotoPosterUiState
 
     /** Decode / segmentation / inpainting is running; [stageText] says which step. */
@@ -93,8 +110,12 @@ class PhotoPosterViewModel
     constructor(
         @ApplicationContext private val context: Context,
         private val database: MusicDatabase,
+        savedStateHandle: SavedStateHandle,
     ) : ViewModel() {
-        private val _uiState = MutableStateFlow<PhotoPosterUiState>(PhotoPosterUiState.NeedPhoto)
+        /** The local playlist this studio session builds a poster from. */
+        val playlistId: String = savedStateHandle.get<String>("playlistId")!!
+
+        private val _uiState = MutableStateFlow<PhotoPosterUiState>(PhotoPosterUiState.LoadingSongs)
         val uiState: StateFlow<PhotoPosterUiState> = _uiState.asStateFlow()
 
         private val _exportState = MutableStateFlow<PhotoPosterExportState>(PhotoPosterExportState.Idle)
@@ -106,13 +127,16 @@ class PhotoPosterViewModel
         private val _pickerSongs = MutableStateFlow<List<PosterSong>>(emptyList())
         val pickerSongs: StateFlow<List<PosterSong>> = _pickerSongs.asStateFlow()
 
-        private var currentSong: PosterSong? = null
-        private var pendingPhotoUri: String? = null
+        /** Every song in the playlist, in playlist order (deduped by id). */
+        private var playlistSongs: List<PosterSong> = emptyList()
+
+        /** The songs confirmed in the picker step, in pick order. */
+        private var selectedSongs: List<PosterSong> = emptyList()
+
         private var processJob: Job? = null
         private var previewJob: Job? = null
         private var renderJob: Job? = null
         private var exportJob: Job? = null
-        private var pickerJob: Job? = null
 
         private var assets: PhotoPosterRenderAssets? = null
         private var renderer: PhotoPosterRenderer? = null
@@ -121,31 +145,59 @@ class PhotoPosterViewModel
         @Volatile
         private var liveFrameRendering = false
 
-        /** Called by the screen whenever the Now Playing metadata changes. */
-        fun setCurrentSong(metadata: MediaMetadata?) {
-            if (metadata == null) return
-            currentSong = metadata.toPosterSong()
-            // A photo picked before any song was playing can proceed now.
-            val pending = pendingPhotoUri
-            if (pending != null && processJob?.isActive != true &&
-                _uiState.value !is PhotoPosterUiState.Ready
-            ) {
-                startProcessing(pending)
+        init {
+            loadPlaylistSongs()
+        }
+
+        private fun loadPlaylistSongs() {
+            viewModelScope.launch {
+                val songs =
+                    runCatching {
+                        database
+                            .playlistSongs(playlistId)
+                            .first()
+                            .map { it.song.toPosterSong() }
+                            .distinctBy { it.id }
+                    }.getOrElse { error ->
+                        Log.e(TAG, "playlist songs load failed", error)
+                        emptyList()
+                    }
+                playlistSongs = songs
+                _pickerSongs.value = songs
+                _uiState.value =
+                    PhotoPosterUiState.PickSongs(songs = songs, selectedIds = emptyList())
             }
         }
 
+        /** Checkbox toggle in the song picker step; a 6th pick is ignored. */
+        fun toggleSongSelection(song: PosterSong) {
+            val state = _uiState.value as? PhotoPosterUiState.PickSongs ?: return
+            val selected =
+                if (song.id in state.selectedIds) {
+                    state.selectedIds - song.id
+                } else {
+                    if (state.selectedIds.size >= PosterProject.MAX_CARDS) return
+                    state.selectedIds + song.id
+                }
+            _uiState.value = state.copy(selectedIds = selected)
+        }
+
+        /** "Lanjut" in the song picker step — enabled at >= MIN_CARDS picks. */
+        fun confirmSongSelection() {
+            val state = _uiState.value as? PhotoPosterUiState.PickSongs ?: return
+            if (state.selectedIds.size !in PosterProject.MIN_CARDS..PosterProject.MAX_CARDS) return
+            val byId = state.songs.associateBy { it.id }
+            selectedSongs = state.selectedIds.mapNotNull { byId[it] }
+            if (selectedSongs.size !in PosterProject.MIN_CARDS..PosterProject.MAX_CARDS) return
+            _uiState.value = PhotoPosterUiState.NeedPhoto
+        }
+
         fun onPhotoPicked(uriString: String) {
-            pendingPhotoUri = uriString
-            if (currentSong == null) {
-                _uiState.value =
-                    PhotoPosterUiState.Processing("Menunggu lagu yang sedang diputar...")
-                return
-            }
+            if (selectedSongs.size !in PosterProject.MIN_CARDS..PosterProject.MAX_CARDS) return
             startProcessing(uriString)
         }
 
         private fun startProcessing(uriString: String) {
-            val firstSong = currentSong ?: return
             processJob?.cancel()
             processJob =
                 viewModelScope.launch {
@@ -226,41 +278,25 @@ class PhotoPosterViewModel
                             }
                         }
 
-                        // Default selection: the playing song first, then
-                        // filled from recent songs (all songs as fallback)
-                        // so a new poster starts with at least MIN_CARDS
-                        // cards whenever the library has enough songs.
-                        val recentSongs =
-                            runCatching { database.recentSongs(limit = 50).first() }
-                                .getOrDefault(emptyList())
-                        val candidateSongs =
-                            if (recentSongs.isNotEmpty()) {
-                                recentSongs
-                            } else {
-                                runCatching { database.allSongs().first() }
-                                    .getOrDefault(emptyList())
-                            }
-                        val selection =
-                            PhotoPosterFactory.defaultSelection(
-                                current = firstSong,
-                                candidates = candidateSongs.map { it.toPosterSong() },
-                            )
+                        // The cards are exactly the songs confirmed in
+                        // the picker step, in pick order — the picker
+                        // already enforced MIN_CARDS..MAX_CARDS, so the
+                        // factory's require cannot trip from a valid flow;
+                        // the catch stays as an honest safety net.
                         val project =
                             try {
                                 PhotoPosterFactory.newProject(
                                     photoUri = uriString,
-                                    songs = selection,
+                                    songs = selectedSongs,
                                     mode = PosterMode.PHOTO,
                                     subjectCutoutAvailable = !segmentationFallback,
                                 )
                             } catch (e: IllegalArgumentException) {
-                                // Library has fewer distinct songs than
-                                // MIN_CARDS — fail honestly, never crash.
+                                Log.e(TAG, "project creation rejected the picked songs", e)
                                 _uiState.value =
                                     PhotoPosterUiState.Failed(
-                                        "Poster butuh minimal ${PosterProject.MIN_CARDS} lagu, " +
-                                            "tapi lagu yang tersedia cuma ${selection.size}. " +
-                                            "Putar atau tambahkan lagu lain dulu ya.",
+                                        "Poster butuh ${PosterProject.MIN_CARDS}–${PosterProject.MAX_CARDS} lagu, " +
+                                            "tapi pilihan lagu nggak valid. Coba pilih lagi ya.",
                                     )
                                 return@launch
                             }
@@ -275,7 +311,6 @@ class PhotoPosterViewModel
                                 cutoutBitmap = cutout,
                                 artworkBySongId = artwork,
                             )
-                        pendingPhotoUri = null
                         _uiState.value = PhotoPosterUiState.Ready(project)
                         renderPreviewNow(timeMs = 0L)
                     } catch (e: CancellationException) {
@@ -373,6 +408,7 @@ class PhotoPosterViewModel
         fun addCard(song: PosterSong) {
             val ready = _uiState.value as? PhotoPosterUiState.Ready ?: return
             if (ready.project.cards.size >= PosterProject.MAX_CARDS) return
+            if (ready.project.cards.any { it.song.id == song.id }) return
             val newSize = ready.project.cards.size + 1
             val (x, y) = PhotoPosterFactory.defaultCardPositions(newSize).last()
             val card = PosterCardState(song = song, x = x, y = y, progress = 0f)
@@ -396,24 +432,18 @@ class PhotoPosterViewModel
             renderPreviewNow(timeMs = 0L)
         }
 
-        // -- Song picker -------------------------------------------------------
+        // -- Editor add-card picker --------------------------------------------
+        // Source is the SAME playlist the studio was opened from, minus the
+        // songs already on cards (the dialog re-reads this on every open).
 
         fun loadPickerSongs() {
-            if (pickerJob?.isActive == true || _pickerSongs.value.isNotEmpty()) return
-            pickerJob =
-                viewModelScope.launch {
-                    runCatching {
-                        val recent = database.recentSongs(limit = 50).first()
-                        val songs =
-                            if (recent.isNotEmpty()) {
-                                recent
-                            } else {
-                                database.allSongs().first().take(50)
-                            }
-                        _pickerSongs.value =
-                            songs.map { it.toPosterSong() }.distinctBy { it.id }
-                    }
-                }
+            val ready = _uiState.value as? PhotoPosterUiState.Ready
+            if (ready == null) {
+                _pickerSongs.value = playlistSongs
+                return
+            }
+            val inCards = ready.project.cards.map { it.song.id }.toSet()
+            _pickerSongs.value = playlistSongs.filter { it.id !in inCards }
         }
 
         // -- Preview -----------------------------------------------------------

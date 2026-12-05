@@ -1185,6 +1185,7 @@
     <string name="update_notification_title">Update Available</string>
     <string name="update_notification_text">Kordex %s is now available</string>
     <string name="download">Download</string>
+    <string name="create_photo_poster">Buat Poster Foto</string>
     <string name="downloads">Downloads</string>
     <string name="download_in_progress">In progress</string>
     <string name="no_downloads">No downloaded music yet</string>

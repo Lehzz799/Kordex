@@ -174,7 +174,15 @@ fun NavGraphBuilder.navigationBuilder(
     composable("video_lyrics_studio") {
         VideoLyricsStudioScreen(navController)
     }
-    composable("photo_poster_studio") {
+    composable(
+        route = "photo_poster_studio/{playlistId}",
+        arguments =
+            listOf(
+                navArgument("playlistId") {
+                    type = NavType.StringType
+                },
+            ),
+    ) {
         PhotoPosterStudioScreen(navController)
     }
     composable(Screens.MoodAndGenres.route) {

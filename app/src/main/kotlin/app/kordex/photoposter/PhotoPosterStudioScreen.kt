@@ -1,9 +1,11 @@
 /*
  * Kordex — Poster Foto (Photo Poster)
  *
- * Studio screen for the photo-poster feature: pick a photo with the system
- * photo picker (PickVisualMedia — no broad storage permission), let the
- * engine segment the subject + inpaint the background, then edit a live
+ * Studio screen for the photo-poster feature, opened from a LOCAL
+ * playlist (route photo_poster_studio/{playlistId}). Flow: pick 3 to 5
+ * songs from that playlist, then pick a photo with the system photo
+ * picker (PickVisualMedia — no broad storage permission), let the engine
+ * segment the subject + inpaint the background, then edit a live
  * preview: song cards and sparkles are draggable on the preview, mode can
  * be Foto (still PNG) or Live (6 s MP4), 3 to 5 cards, then export with
  * Save-to-Gallery / Share. Structure mirrors VideoLyricsStudioScreen.
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -35,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -66,8 +70,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
-import app.kordex.LocalPlayerConnection
 import app.kordex.R
+import coil3.compose.AsyncImage
 import kotlin.math.hypot
 import kotlinx.coroutines.delay
 
@@ -77,27 +81,6 @@ fun PhotoPosterStudioScreen(
     viewModel: PhotoPosterViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
-    val playerConnection = LocalPlayerConnection.current
-    if (playerConnection == null) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            IconButton(onClick = { navController.navigateUp() }) {
-                Icon(
-                    painter = painterResource(R.drawable.arrow_back),
-                    contentDescription = "Kembali",
-                )
-            }
-            PosterMessage(
-                title = "Tidak ada lagu",
-                body = "Putar lagu dulu, lalu buka lagi Poster Foto dari menu Now Playing.",
-            )
-        }
-        return
-    }
-    val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
-
-    LaunchedEffect(mediaMetadata?.id) {
-        viewModel.setCurrentSong(mediaMetadata)
-    }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
@@ -142,6 +125,30 @@ fun PhotoPosterStudioScreen(
         }
 
         when (val state = uiState) {
+            PhotoPosterUiState.LoadingSongs -> {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator()
+                    Text(
+                        text = "Memuat lagu playlist...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 16.dp),
+                    )
+                }
+            }
+
+            is PhotoPosterUiState.PickSongs -> {
+                PhotoPosterSongPicker(
+                    state = state,
+                    onToggle = { viewModel.toggleSongSelection(it) },
+                    onConfirm = { viewModel.confirmSongSelection() },
+                )
+            }
+
             PhotoPosterUiState.NeedPhoto -> {
                 Column(
                     modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -155,8 +162,8 @@ fun PhotoPosterStudioScreen(
                     )
                     Text(
                         text =
-                            "Subjek di foto bakal dipisahin dari latarnya, terus lagu yang " +
-                                "lagi diputar jadi kartu kaca di atasnya.",
+                            "Subjek di foto bakal dipisahin dari latarnya, terus lagu " +
+                                "pilihanmu jadi kartu kaca di atasnya.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp, bottom = 20.dp),
@@ -263,6 +270,124 @@ private fun PosterMessage(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp),
         )
+    }
+}
+
+/**
+ * First step of the studio: pick [PosterProject.MIN_CARDS]..
+ * [PosterProject.MAX_CARDS] songs from the playlist this studio was
+ * opened from. Pick order becomes card order. Continuing is only
+ * possible with at least MIN_CARDS picks — and impossible to satisfy
+ * at all when the playlist itself holds fewer songs, which is said
+ * honestly instead of letting the user tap in vain.
+ */
+@Composable
+private fun PhotoPosterSongPicker(
+    state: PhotoPosterUiState.PickSongs,
+    onToggle: (PosterSong) -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val minCards = PosterProject.MIN_CARDS
+    val maxCards = PosterProject.MAX_CARDS
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = "Pilih $minCards–$maxCards lagu (${state.selectedIds.size}/$maxCards)",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = "Lagu dari playlist ini yang mau jadi kartu di poster.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+        )
+        if (state.songs.size < minCards) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                PosterMessage(
+                    title = "Lagu di playlist belum cukup",
+                    body =
+                        if (state.songs.isEmpty()) {
+                            "Playlist ini belum punya lagu. Tambahkan lagu ke playlist ini dulu ya."
+                        } else {
+                            "Playlist ini cuma punya ${state.songs.size} lagu. " +
+                                "Poster butuh minimal $minCards lagu — tambahkan lagu lagi ke playlist ini ya."
+                        },
+                )
+            }
+            return@Column
+        }
+        LazyColumn(modifier = Modifier.weight(1f)) {
+            items(state.songs, key = { it.id }) { song ->
+                val checked = song.id in state.selectedIds
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggle(song) }
+                            .padding(vertical = 6.dp),
+                ) {
+                    if (song.artworkRef != null) {
+                        AsyncImage(
+                            model = song.artworkRef,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                        )
+                    } else {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.music_note),
+                                contentDescription = null,
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                    ) {
+                        Text(
+                            text = song.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = song.artist,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    Checkbox(
+                        checked = checked,
+                        onCheckedChange = { onToggle(song) },
+                    )
+                }
+            }
+        }
+        Button(
+            onClick = onConfirm,
+            enabled = state.selectedIds.size >= minCards,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        ) {
+            Text("Lanjut")
+        }
     }
 }
 
@@ -637,9 +762,7 @@ private fun PhotoPosterEditorContent(
             text = {
                 if (pickerSongs.isEmpty()) {
                     Text(
-                        text =
-                            "Belum ada lagu di riwayat putar atau perpustakaan. " +
-                                "Putar lagu dulu, nanti muncul di sini.",
+                        text = "Semua lagu di playlist ini sudah jadi kartu.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 } else {
