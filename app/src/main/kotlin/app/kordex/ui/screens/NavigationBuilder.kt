@@ -92,6 +92,7 @@ import app.kordex.ui.screens.settings.StorageSettings
 import app.kordex.ui.screens.settings.ThemeCreatorScreen
 import app.kordex.ui.screens.settings.UpdateScreen
 import app.kordex.viewmodels.HomeViewModel
+import app.kordex.photoposter.PhotoPosterStudioScreen
 import app.kordex.videolyrics.VideoLyricsStudioScreen
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -172,6 +173,9 @@ fun NavGraphBuilder.navigationBuilder(
     }
     composable("video_lyrics_studio") {
         VideoLyricsStudioScreen(navController)
+    }
+    composable("photo_poster_studio") {
+        PhotoPosterStudioScreen(navController)
     }
     composable(Screens.MoodAndGenres.route) {
         MoodAndGenresScreen(navController)

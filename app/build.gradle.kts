@@ -275,6 +275,9 @@ dependencies {
     implementation(libs.coil.gif)
     implementation(libs.coil.network.okhttp)
 
+    // Poster Foto: ML Kit Subject Segmentation (Play services, unbundled model)
+    implementation(libs.play.services.mlkit.subject.segmentation)
+
     implementation(libs.shimmer)
 
     // Glance Widget support

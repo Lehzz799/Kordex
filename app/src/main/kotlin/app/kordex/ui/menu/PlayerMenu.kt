@@ -834,6 +834,16 @@ fun PlayerMenu(
                         },
                     )
                     action(
+                        title = "Buat Poster Foto",
+                        icon = R.drawable.image,
+                        navigates = true,
+                        onClick = {
+                            onDismiss()
+                            playerBottomSheetState.collapseSoft()
+                            navController.navigate("photo_poster_studio")
+                        },
+                    )
+                    action(
                         title = "Kordex Lab & Dynamic Island",
                         icon = R.drawable.auto_awesome,
                         navigates = true,
