@@ -7,11 +7,15 @@
  *
  * The model is downloaded by Google Play services. Before every
  * segmentation call, [SubjectSegmenter] checks model availability via the
- * Play services ModuleInstall API: if the module is missing it kicks off
- * the download (requestInstall) and fails with a typed
- * [SubjectSegmentationException] of kind
- * [SegmentationErrorKind.MODEL_NOT_READY] — there is deliberately NO fake
- * fallback cutout, so the UI can honestly tell the user to wait/retry.
+ * Play services ModuleInstall API — but that check is ADVISORY only: if
+ * the module is missing it kicks off the download (deferredInstall) and
+ * then attempts segmentation anyway, because the availability answer is
+ * not always reliable (process() can still succeed, or fail for its own
+ * reasons). [SegmentationErrorKind.MODEL_NOT_READY] is only surfaced when
+ * process() itself fails with a model-missing error. There is still NO
+ * fake fallback cutout in here — when segmentation genuinely fails, the
+ * caller (the studio ViewModel) degrades honestly to a poster without a
+ * subject cutout and tells the user so.
  *
  * For install-time download the app should declare
  *   <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES"
@@ -24,6 +28,7 @@ package app.kordex.photoposter
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.util.Log
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.MlKitException
@@ -131,6 +136,10 @@ class SubjectSegmenter(
         runCatching { segmenter.close() }
     }
 
+    private companion object {
+        const val TAG: String = "PhotoPoster"
+    }
+
     // -- ML Kit call -------------------------------------------------------
 
     private data class RawSegmentation(
@@ -180,42 +189,35 @@ class SubjectSegmenter(
     }
 
     /**
-     * Model-readiness gate. The ML Kit client implements OptionalModuleApi,
-     * so Play services can report/install its model module explicitly
-     * instead of letting process() fail deep inside the beta library.
-     * If the module is missing we start the download and report
-     * MODEL_NOT_READY so the user can simply retry in a moment.
+     * Advisory model-readiness check. The ML Kit client implements
+     * OptionalModuleApi, so Play services can report/install its model
+     * module explicitly. If the module is missing we kick off the download
+     * via deferredInstall — but we do NOT block on it: segmentation is
+     * attempted anyway, because the availability answer is not always
+     * reliable (process() can still succeed, and when it can't, its own
+     * failure is mapped to MODEL_NOT_READY by [mapFailure]). Any failure
+     * of this check itself is logged and ignored: it is a hint, never a
+     * gate, so it can never be the reason a poster fails completely.
      */
     private suspend fun ensureModelReady() {
-        val moduleInstallClient = try {
-            ModuleInstall.getClient(context)
-        } catch (e: Exception) {
-            throw mapFailure(e)
-        }
-        val available = try {
-            awaitTask(moduleInstallClient.areModulesAvailable(segmenter)).areModulesAvailable()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            throw mapFailure(e)
-        }
-        if (available) return
         try {
+            val moduleInstallClient = ModuleInstall.getClient(context)
+            val available =
+                awaitTask(moduleInstallClient.areModulesAvailable(segmenter)).areModulesAvailable()
+            if (available) return
+            Log.i(TAG, "Segmentation model not installed yet; starting download, trying anyway")
             // Fire-and-forget: deferredInstall starts the module download in
-            // the background; the user is told to retry shortly either way.
-            // On this play-services-base version, deferredInstall takes the
-            // OptionalModuleApi directly (no requestInstall/ModuleInstallRequest
-            // consumer exists in ModuleInstallClient yet).
-            moduleInstallClient.deferredInstall(segmenter)
+            // the background; we then fall through and let process() try
+            // regardless. On this play-services-base version, deferredInstall
+            // takes the OptionalModuleApi directly (no requestInstall/
+            // ModuleInstallRequest consumer exists in ModuleInstallClient yet).
+            runCatching { moduleInstallClient.deferredInstall(segmenter) }
+                .onFailure { Log.w(TAG, "deferredInstall failed (advisory only)", it) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw mapFailure(e)
+            Log.w(TAG, "Model availability check failed (advisory only), continuing", e)
         }
-        throw SubjectSegmentationException(
-            SegmentationErrorKind.MODEL_NOT_READY,
-            "Model segmentasi sedang diunduh. Coba lagi sebentar lagi.",
-        )
     }
 
     /** Suspend bridge for Play services Tasks, same style as the ML Kit call above. */

@@ -9,8 +9,15 @@
  *
  * The current song arrives exactly the way VideoLyricsViewModel receives
  * it: the screen collects LocalPlayerConnection.mediaMetadata and calls
- * [setCurrentSong]. Segmentation failures are surfaced honestly with the
- * engine's typed kind — there is no fake fallback cutout.
+ * [setCurrentSong]. If segmentation (or the inpainting after it) fails —
+ * ML Kit's beta subject segmentation is unreliable on some devices, e.g.
+ * Android 10 — processing does NOT fail: the poster is built in an honest
+ * fallback mode (original photo as the full background, no subject
+ * cutout, no inpainting; [PosterProject.subjectCutoutAvailable] = false)
+ * and the editor shows a notice saying so. No fake cutout is ever
+ * fabricated. Every processing stage logs its failures to Logcat under
+ * the "PhotoPoster" tag with the stage name; the UI only ever shows
+ * clean Indonesian messages.
  *
  * Song picker source: MusicDatabase.recentSongs (Room, most recently
  * played first — the same DAO the History screen is built on), falling
@@ -22,6 +29,7 @@ package app.kordex.photoposter
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.kordex.db.MusicDatabase
@@ -143,34 +151,80 @@ class PhotoPosterViewModel
                 viewModelScope.launch {
                     _exportState.value = PhotoPosterExportState.Idle
                     try {
+                        // -- Stage 1: decode --------------------------------
                         _uiState.value = PhotoPosterUiState.Processing("Membaca foto...")
                         val photo =
-                            PhotoPosterBitmapLoader.decodePhoto(context, uriString)
-                                ?: run {
-                                    _uiState.value =
-                                        PhotoPosterUiState.Failed(
-                                            "Foto tidak bisa dibaca. Coba pilih foto lain.",
-                                        )
-                                    return@launch
-                                }
+                            try {
+                                PhotoPosterBitmapLoader.decodePhoto(context, uriString)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (t: Throwable) {
+                                Log.e(TAG, "decode stage failed", t)
+                                null
+                            }
+                        if (photo == null) {
+                            _uiState.value =
+                                PhotoPosterUiState.Failed(
+                                    "Foto tidak bisa dibaca. Coba pilih foto lain.",
+                                )
+                            return@launch
+                        }
 
+                        // -- Stage 2: subject segmentation ------------------
+                        // ANY failure here (typed ML Kit error, a refine()
+                        // failure, even an Error) degrades to the no-cutout
+                        // fallback below instead of failing the poster:
+                        // segmentation is an enhancement, not a requirement,
+                        // and the beta library is unreliable on some
+                        // devices. The failure is logged with its stage.
                         _uiState.value =
                             PhotoPosterUiState.Processing("Memisahkan subjek foto...")
-                        val segmentation =
-                            try {
-                                segmenter.segment(photo)
-                            } catch (e: SubjectSegmentationException) {
-                                _uiState.value =
-                                    PhotoPosterUiState.Failed(segmentationMessage(e))
-                                return@launch
-                            }
+                        var segmentation: SegmentationResult? = null
+                        var segmentationFallback = false
+                        try {
+                            segmentation = segmenter.segment(photo)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            Log.e(
+                                TAG,
+                                "segmentation stage failed; degrading to no-cutout fallback",
+                                t,
+                            )
+                            segmentationFallback = true
+                        }
 
-                        _uiState.value =
-                            PhotoPosterUiState.Processing("Mengisi latar belakang...")
-                        val inpainted =
-                            withContext(Dispatchers.Default) {
-                                BackgroundInpainter.inpaint(photo, segmentation.maskBitmap)
+                        // -- Stage 3: background inpainting -----------------
+                        // Primary path only (segmentation succeeded). ANY
+                        // failure — including OutOfMemoryError from the
+                        // Telea fill on a low-RAM device — degrades to the
+                        // same fallback: original photo as the background,
+                        // no cutout layer, no inpainting.
+                        var background: Bitmap = photo
+                        var cutout: Bitmap? = null
+                        val seg = segmentation
+                        if (seg != null) {
+                            _uiState.value =
+                                PhotoPosterUiState.Processing("Mengisi latar belakang...")
+                            try {
+                                background =
+                                    withContext(Dispatchers.Default) {
+                                        BackgroundInpainter.inpaint(photo, seg.maskBitmap)
+                                    }
+                                cutout = seg.cutoutBitmap
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (t: Throwable) {
+                                Log.e(
+                                    TAG,
+                                    "inpainting stage failed; degrading to no-cutout fallback",
+                                    t,
+                                )
+                                segmentationFallback = true
+                                background = photo
+                                cutout = null
                             }
+                        }
 
                         // Default selection: the playing song first, then
                         // filled from recent songs (all songs as fallback)
@@ -197,6 +251,7 @@ class PhotoPosterViewModel
                                     photoUri = uriString,
                                     songs = selection,
                                     mode = PosterMode.PHOTO,
+                                    subjectCutoutAvailable = !segmentationFallback,
                                 )
                             } catch (e: IllegalArgumentException) {
                                 // Library has fewer distinct songs than
@@ -216,8 +271,8 @@ class PhotoPosterViewModel
 
                         assets =
                             PhotoPosterRenderAssets(
-                                backgroundBitmap = inpainted,
-                                cutoutBitmap = segmentation.cutoutBitmap,
+                                backgroundBitmap = background,
+                                cutoutBitmap = cutout,
                                 artworkBySongId = artwork,
                             )
                         pendingPhotoUri = null
@@ -226,11 +281,16 @@ class PhotoPosterViewModel
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: SubjectSegmentationException) {
+                        // Safety net only: segmentation failures are handled
+                        // per-stage above (fallback mode), so this should be
+                        // unreachable in practice.
+                        Log.e(TAG, "segmentation exception escaped stage handling", e)
                         _uiState.value =
                             PhotoPosterUiState.Failed(segmentationMessage(e))
                     } catch (e: Exception) {
                         // Never surface a raw exception message (e.g. an ML Kit
                         // NPE's) — the user gets a clean, generic explanation.
+                        Log.e(TAG, "processing failed outside a guarded stage", e)
                         _uiState.value =
                             PhotoPosterUiState.Failed(
                                 "Gagal memproses foto. Coba foto lain atau coba lagi.",
@@ -528,6 +588,9 @@ class PhotoPosterViewModel
         }
 
         companion object {
+            /** Logcat tag for every Poster Foto pipeline stage failure. */
+            private const val TAG: String = "PhotoPoster"
+
             const val PREVIEW_WIDTH: Int = 540
             const val PREVIEW_HEIGHT: Int = 960
             const val PREVIEW_LIVE_WIDTH: Int = 360

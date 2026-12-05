@@ -127,12 +127,18 @@ data class SparkleState(
  * the photo picker, or a `file://`/path reference). The engine never writes
  * back to it; exporters decode it at the resolution they need.
  * [cards] holds 3..5 song cards. [mode] decides still vs live export.
+ * [subjectCutoutAvailable] is false when subject segmentation could not
+ * run on this device: the poster is then built from the original photo as
+ * the full background with NO subject cutout and NO inpainting, and the
+ * editor shows an honest notice saying so. Everything else (cards,
+ * sparkles, exports) works identically in that fallback mode.
  */
 data class PosterProject(
     val photoUri: String,
     val cards: List<PosterCardState>,
     val sparkles: List<SparkleState> = emptyList(),
     val mode: PosterMode = PosterMode.PHOTO,
+    val subjectCutoutAvailable: Boolean = true,
 ) {
     init {
         require(photoUri.isNotBlank()) { "photoUri must not be blank" }
@@ -222,6 +228,7 @@ object PhotoPosterFactory {
         mode: PosterMode = PosterMode.PHOTO,
         sparkleCount: Int = DEFAULT_SPARKLE_COUNT,
         random: Random = Random.Default,
+        subjectCutoutAvailable: Boolean = true,
     ): PosterProject {
         require(songs.size in PosterProject.MIN_CARDS..PosterProject.MAX_CARDS) {
             "a poster needs ${PosterProject.MIN_CARDS}..${PosterProject.MAX_CARDS} songs, had ${songs.size}"
@@ -236,6 +243,7 @@ object PhotoPosterFactory {
             cards = cards,
             sparkles = randomSparkles(sparkleCount, random),
             mode = mode,
+            subjectCutoutAvailable = subjectCutoutAvailable,
         )
     }
 }

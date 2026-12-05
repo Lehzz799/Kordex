@@ -295,6 +295,9 @@ private fun PhotoPosterEditorContent(
     onShare: () -> Unit,
 ) {
     var showSongPicker by remember { mutableStateOf(false) }
+    // One-time notice per photo: once dismissed it stays dismissed while
+    // this photo's project is being edited.
+    var fallbackNoticeDismissed by remember(project.photoUri) { mutableStateOf(false) }
     var dragTarget by remember { mutableStateOf<PosterDragTarget?>(null) }
     var dragPos by remember { mutableStateOf(Offset.Zero) }
     val latestProject by rememberUpdatedState(project)
@@ -320,6 +323,31 @@ private fun PhotoPosterEditorContent(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // Fallback-mode notice: segmentation could not run on this device,
+        // so the poster was built without a subject cutout. Shown once per
+        // photo (dismissible); editing and both exports work as usual.
+        if (!project.subjectCutoutAvailable && !fallbackNoticeDismissed) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
+            ) {
+                Text(
+                    text = "Pemisahan subjek nggak tersedia di HP ini — poster dibuat tanpa potongan subjek. Kartu tetap bisa diatur & diekspor.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { fallbackNoticeDismissed = true }) {
+                    Text("Mengerti")
+                }
+            }
+        }
+
         // Preview (9:16) with drag handling for cards AND sparkles.
         Box(
             modifier =
