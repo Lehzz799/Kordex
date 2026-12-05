@@ -25,6 +25,9 @@ val NavigationBarMaxWidth = 420.dp
 val NavigationBarHeight = 78.dp
 val MiniPlayerHeight = 70.dp
 val MiniPlayerBottomSpacing = 4.dp
+
+/** Diameter of the round cover-art button that replaces the mini player inside the Photo Poster studio. */
+val CompactMiniPlayerSize = 56.dp
 val FloatingBarStandaloneCornerRadius = 32.dp
 val FloatingBarOuterCornerRadius = 28.dp
 val FloatingBarJunctionCornerRadius = 12.dp

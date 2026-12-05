@@ -226,6 +226,7 @@ import app.kordex.constants.FontPreferenceKey
 import app.kordex.constants.HasPressedStarKey
 import app.kordex.constants.AodModeEnabledKey
 import app.kordex.constants.LaunchCountKey
+import app.kordex.constants.CompactMiniPlayerSize
 import app.kordex.constants.MiniPlayerBottomSpacing
 import app.kordex.constants.MiniPlayerHeight
 import app.kordex.constants.MiniPlayerLastAnchorKey
@@ -298,6 +299,7 @@ import app.kordex.ui.component.rememberBottomSheetState
 import app.kordex.ui.component.shimmer.ShimmerTheme
 import app.kordex.ui.menu.YouTubeSongMenu
 import app.kordex.ui.player.BottomSheetPlayer
+import app.kordex.ui.player.CompactMiniPlayerButton
 import app.kordex.ui.player.EditorialMorphShape
 import app.kordex.ui.screens.library.LibraryHeaderContentPadding
 import app.kordex.ui.screens.LOGIN_ROUTE
@@ -977,6 +979,7 @@ class MainActivity : ComponentActivity() {
                             if (hasVisibleLoginWebView) Modifier else Modifier.hazeSource(floatingBarsHazeState)
                         }
                     val isAppUpdateScreen = currentRoute?.substringBefore('?') == AppUpdateRoute
+                    val isPhotoPosterStudio = currentRoute?.startsWith("photo_poster_studio") == true
                     val currentNavigationLifecycle = navBackStackEntry?.lifecycle?.currentStateFlow
                         ?.collectAsStateWithLifecycle()?.value
                     val isYearInMusicScreen = currentRoute?.startsWith("year_in_music") == true
@@ -1212,8 +1215,33 @@ class MainActivity : ComponentActivity() {
                         mutableStateOf(false)
                     }
 
-                    LaunchedEffect(miniPlayerAnchor, isYearInMusicStory, miniPlayerAnchorPersistenceEnabled) {
-                        if (!isYearInMusicStory && miniPlayerAnchorPersistenceEnabled) {
+                    // Photo Poster studio (Jane, 2026-12-06): the mini player bar
+                    // covered the studio's bottom "Lanjut" button, so while the
+                    // studio is open and a song is loaded, the player sheet is
+                    // dismissed and replaced by a small round cover-art button
+                    // (see CompactMiniPlayerButton in the bottom bar below).
+                    // Tapping that button restores the normal mini player for
+                    // the remainder of the visit; leaving and re-entering the
+                    // studio shrinks it again.
+                    var photoPosterPlayerRestored by remember { mutableStateOf(false) }
+                    var photoPosterSavedPlayerAnchor by rememberSaveable { mutableStateOf(-1) }
+                    val photoPosterMediaMetadata by remember(playerConnection) {
+                        playerConnection?.mediaMetadata
+                            ?: MutableStateFlow<app.kordex.models.MediaMetadata?>(null)
+                    }.collectAsStateWithLifecycle()
+                    val isPhotoPosterCompact =
+                        isPhotoPosterStudio &&
+                            !photoPosterPlayerRestored &&
+                            photoPosterMediaMetadata != null
+
+                    LaunchedEffect(isPhotoPosterStudio) {
+                        if (!isPhotoPosterStudio) {
+                            photoPosterPlayerRestored = false
+                        }
+                    }
+
+                    LaunchedEffect(miniPlayerAnchor, isYearInMusicStory, isPhotoPosterCompact, miniPlayerAnchorPersistenceEnabled) {
+                        if (!isYearInMusicStory && !isPhotoPosterCompact && miniPlayerAnchorPersistenceEnabled) {
                             setSavedMiniPlayerAnchor(miniPlayerAnchor)
                         }
                     }
@@ -1263,6 +1291,53 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    // Photo Poster studio compact player: while the studio is
+                    // open with a song loaded and the user has not restored
+                    // the player, keep the sheet dismissed (the round button
+                    // in the bottom bar stands in for it) and remember the
+                    // anchor to restore when the studio is left. Mirrors the
+                    // YearInMusic save/restore above; keyed on isDismissed
+                    // too so a sheet that reappears mid-visit (e.g. a race
+                    // with the playback listener) is dismissed again.
+                    LaunchedEffect(
+                        isPhotoPosterStudio,
+                        photoPosterPlayerRestored,
+                        photoPosterMediaMetadata,
+                        playerBottomSheetState.isDismissed,
+                        playerConnection,
+                    ) {
+                        val connection = playerConnection ?: return@LaunchedEffect
+                        if (isPhotoPosterStudio && !photoPosterPlayerRestored && photoPosterMediaMetadata != null) {
+                            if (photoPosterSavedPlayerAnchor == -1) {
+                                photoPosterSavedPlayerAnchor =
+                                    when {
+                                        playerBottomSheetState.isExpanded -> EXPANDED_ANCHOR
+                                        playerBottomSheetState.isCollapsed -> COLLAPSED_ANCHOR
+                                        playerBottomSheetState.isDismissed -> DISMISSED_ANCHOR
+                                        else -> COLLAPSED_ANCHOR
+                                    }
+                            }
+
+                            if (!playerBottomSheetState.isDismissed) {
+                                playerBottomSheetState.dismiss()
+                            }
+                        } else if (!isPhotoPosterStudio && photoPosterSavedPlayerAnchor != -1) {
+                            val anchorToRestore = photoPosterSavedPlayerAnchor
+                            photoPosterSavedPlayerAnchor = -1
+
+                            if (!awaitRestorablePlayback(connection)) {
+                                playerBottomSheetState.dismiss()
+                            } else {
+                                when (anchorToRestore) {
+                                    EXPANDED_ANCHOR -> playerBottomSheetState.expandSoft()
+                                    COLLAPSED_ANCHOR -> playerBottomSheetState.collapseSoft()
+                                    DISMISSED_ANCHOR -> playerBottomSheetState.collapseSoft()
+                                    else -> playerBottomSheetState.collapseSoft()
+                                }
+                            }
+                        }
+                    }
+
                     val playerAwareWindowInsets =
                         remember(
                             useRail,
@@ -1270,13 +1345,26 @@ class MainActivity : ComponentActivity() {
                             shouldShowNavigationBar,
                             playerBottomSheetState.isDismissed,
                             isAppUpdateScreen,
+                            isPhotoPosterCompact,
                         ) {
                             var bottom = bottomInset
                             if (shouldShowNavigationBar && !useRail) {
                                 bottom += getBottomNavPadding() + floatingBarsBottomPadding
                             }
-                            if (!isAppUpdateScreen && !playerBottomSheetState.isDismissed) {
-                                bottom += MiniPlayerHeight + MiniPlayerBottomSpacing
+                            if (!isAppUpdateScreen) {
+                                bottom +=
+                                    when {
+                                        // Studio compact mode: only the round
+                                        // cover-art button floats at the
+                                        // bottom, so reserve just its size.
+                                        isPhotoPosterCompact ->
+                                            CompactMiniPlayerSize + MiniPlayerBottomSpacing
+
+                                        !playerBottomSheetState.isDismissed ->
+                                            MiniPlayerHeight + MiniPlayerBottomSpacing
+
+                                        else -> 0.dp
+                                    }
                             }
                             windowsInsets
                                 .only(
@@ -1480,6 +1568,7 @@ class MainActivity : ComponentActivity() {
 
                     val currentPlayerBottomSheetState = rememberUpdatedState(playerBottomSheetState)
                     val currentIsYearInMusicStory = rememberUpdatedState(isYearInMusicStory)
+                    val currentIsPhotoPosterCompact = rememberUpdatedState(isPhotoPosterCompact)
 
                     DisposableEffect(playerConnection) {
                         val player =
@@ -1494,7 +1583,8 @@ class MainActivity : ComponentActivity() {
                                         player.playbackState != Player.STATE_IDLE &&
                                         player.playbackState != Player.STATE_ENDED &&
                                         currentPlayerBottomSheetState.value.isDismissed &&
-                                        !currentIsYearInMusicStory.value
+                                        !currentIsYearInMusicStory.value &&
+                                        !currentIsPhotoPosterCompact.value
                                     ) {
                                         currentPlayerBottomSheetState.value.collapseSoft()
                                     }
@@ -2134,6 +2224,34 @@ class MainActivity : ComponentActivity() {
                                                     navigationBarMode = navigationBarMode,
                                                     focusRequester = playerFocusRequester,
                                                     exitLeftFocusRequester = if (isTvDevice && useRail) tvRailFocusRequester else null,
+                                                )
+                                            }
+
+                                            // Photo Poster studio compact player: while
+                                            // compact, the sheet above stays dismissed
+                                            // and this round cover-art button is the
+                                            // only player surface. It sits in the
+                                            // bottom-end of the strip the player-aware
+                                            // insets reserve for it, clear of the
+                                            // studio's own bottom buttons. Tapping it
+                                            // brings the normal mini player back for
+                                            // the rest of the studio visit.
+                                            if (isPhotoPosterCompact) {
+                                                CompactMiniPlayerButton(
+                                                    onClick = {
+                                                        photoPosterPlayerRestored = true
+                                                        val connection = playerConnection
+                                                        if (connection != null && hasRestorablePlayback(connection)) {
+                                                            playerBottomSheetState.collapseSoft()
+                                                        }
+                                                    },
+                                                    modifier =
+                                                        Modifier
+                                                            .align(Alignment.BottomEnd)
+                                                            .padding(
+                                                                end = NavigationBarHorizontalPadding,
+                                                                bottom = bottomInset + MiniPlayerBottomSpacing,
+                                                            ),
                                                 )
                                             }
 

@@ -7,12 +7,17 @@
 
 package app.kordex.ui.player
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -24,20 +29,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.palette.graphics.Palette
+import coil3.compose.AsyncImage
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
@@ -47,6 +57,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import app.kordex.LocalPlayerConnection
+import app.kordex.R
+import app.kordex.constants.CompactMiniPlayerSize
 import app.kordex.constants.MiniPlayerBackgroundStyle
 import app.kordex.constants.MiniPlayerBackgroundStyleKey
 import app.kordex.constants.FloatingBarJunctionCornerRadius
@@ -60,6 +72,7 @@ import app.kordex.ui.component.FloatingBarBlurBackground
 import app.kordex.ui.component.FloatingBarGlassBackground
 import app.kordex.ui.theme.PlayerColorExtractor
 import app.kordex.utils.rememberEnumPreference
+import app.kordex.utils.rememberLowDataModeActive
 import app.kordex.utils.rememberPreference
 import kotlin.math.roundToInt
 
@@ -429,6 +442,64 @@ private data class MiniPlayerBackgroundPalette(
                 second = second,
                 third = third,
                 fourth = fourth,
+            )
+        }
+    }
+}
+
+/**
+ * Compact stand-in for the mini player shown inside the Photo Poster studio
+ * (Jane, 2026-12-06): the full mini player bar covered the studio's own
+ * bottom buttons (e.g. the song picker's "Lanjut"), so while the studio is
+ * open the player shrinks to just this round cover-art button. It renders
+ * nothing when no song is loaded, exactly like the mini player itself.
+ * Tapping it is handled by the caller, which restores the normal mini
+ * player for the remainder of the studio visit.
+ */
+@Composable
+fun CompactMiniPlayerButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val playerConnection = LocalPlayerConnection.current ?: return
+    val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()
+    val metadata = mediaMetadata ?: return
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier =
+            modifier
+                .size(CompactMiniPlayerSize)
+                .shadow(elevation = 8.dp, shape = CircleShape)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                    shape = CircleShape,
+                )
+                .clickable(onClick = onClick),
+    ) {
+        val baseThumbnailUrl = metadata.thumbnailUrl
+        if (baseThumbnailUrl != null) {
+            val thumbnailSwapState =
+                rememberThumbnailSwapState(
+                    videoId = metadata.id,
+                    ytmUrl = baseThumbnailUrl,
+                    lowDataMode = rememberLowDataModeActive(),
+                    isMusicVideo = metadata.isMusicVideo,
+                )
+            AsyncImage(
+                model = thumbnailSwapState.displayUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Image(
+                painter = painterResource(R.drawable.about_splash),
+                contentDescription = null,
+                modifier = Modifier.size(28.dp),
             )
         }
     }

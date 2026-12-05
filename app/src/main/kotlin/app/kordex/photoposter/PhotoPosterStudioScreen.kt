@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import app.kordex.LocalPlayerAwareWindowInsets
 import app.kordex.R
 import coil3.compose.AsyncImage
 import kotlin.math.hypot
@@ -99,7 +101,24 @@ fun PhotoPosterStudioScreen(
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    // Bottom content (the picker's "Lanjut" button, the editor's export
+    // button) must clear both the system navigation bar and whatever player
+    // surface floats over the bottom: the full mini player normally, or —
+    // while this studio is open — just the compact round cover-art button.
+    // LocalPlayerAwareWindowInsets already encodes exactly that reservation
+    // (its bottom includes the navigation-bar inset), so consume it here
+    // like the other screens do.
+    Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .padding(
+                    bottom =
+                        LocalPlayerAwareWindowInsets.current
+                            .asPaddingValues()
+                            .calculateBottomPadding(),
+                ),
+    ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
