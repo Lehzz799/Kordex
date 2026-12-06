@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import coil3.request.allowHardware
 import app.kordex.R
 import coil3.imageLoader
 import coil3.request.ImageRequest
