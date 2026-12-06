@@ -1,0 +1,23 @@
+Kordex — Poster Engine Attribution
+====================================
+
+The poster engine in Kordex (the "Poster Foto" / music photo poster
+feature, including its MODNet-based subject segmentation pipeline) was
+adapted from Auvalys 5.0.0:
+
+    Auvalys — https://github.com/zouvaa040/Auvalys
+    by DAPZ.DEV
+    Copyright (C) the Auvalys authors
+
+Auvalys is licensed under the GNU General Public License version 3
+(GPLv3). The full text of the GPLv3 is included alongside this notice
+as "auvalys-LICENSE-gpl3.txt".
+
+Kordex is itself free software licensed under the GNU General Public
+License version 3 (GPLv3), consistent with the licence of the code it
+adapts.
+
+Trademark note: "Auvalys" is a trademark of its owner. The Auvalys name
+is used here solely to identify the origin of the adapted code; it is
+not used in the Kordex app UI and no endorsement by the Auvalys project
+or DAPZ.DEV is implied.

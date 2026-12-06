@@ -281,11 +281,6 @@ dependencies {
     implementation(libs.coil.gif)
     implementation(libs.coil.network.okhttp)
 
-    // Poster Foto: ML Kit Selfie Segmentation (model bundled in the APK,
-    // no Play services download — works on devices where the unbundled
-    // subject-segmentation module never becomes ready)
-    implementation(libs.mlkit.segmentation.selfie)
-
     implementation(libs.shimmer)
 
     // Glance Widget support
@@ -301,6 +296,9 @@ dependencies {
     implementation("androidx.media3:media3-ui:${libs.versions.media3.get()}")
     implementation("androidx.media3:media3-ui-compose:${libs.versions.media3.get()}")
     implementation(libs.media3.cast)
+    implementation(libs.media3.transformer)
+    implementation(libs.media3.effect)
+    implementation(libs.onnxruntime.android)
     implementation(libs.mediarouter)
     implementation("com.google.android.gms:play-services-auth:22.0.0")
 

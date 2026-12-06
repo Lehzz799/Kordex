@@ -4,27 +4,31 @@
  * ViewModel for the Poster Foto studio. The studio is opened from a
  * LOCAL playlist (route photo_poster_studio/{playlistId}); the flow is:
  *   pick 3..5 songs from that playlist -> pick a photo -> pipeline:
- *   decode (PhotoPosterBitmapLoader) -> ML Kit selfie segmentation
- *   (SubjectSegmenter, bundled model) -> background inpainting (BackgroundInpainter,
- *   Dispatchers.Default) -> render assets + a PosterProject whose cards
- *   are the picked songs, in pick order.
+ *   decode (PhotoLoader) -> MODNet person cut-out (PersonCutout, ONNX,
+ *   model bundled in assets) -> build a PosterDoc (ORBIT layout) ->
+ *   load card artwork (Coil) -> editor.
+ *
+ * The rendering engine (PosterDoc, PosterRenderer/PosterScene,
+ * PersonCutout, PosterMotion, PosterVideoJob, MotionPhoto) is adapted
+ * from Auvalys 5.0.0 (GPLv3) by DAPZ.DEV — see
+ * assets/licenses/auvalys-NOTICE.txt. The person layer is locked over
+ * the original photo exactly as the engine draws it; there is no
+ * inpainting. If the cut-out cannot run (no person in the photo, an
+ * unsupported device, OOM), processing does NOT fail: the poster is
+ * built without a person layer and the editor shows an honest notice.
+ * No fake cut-out is ever fabricated.
  *
  * Playlist songs come from MusicDatabase.playlistSongs — the same DAO
- * query LocalPlaylistViewModel is built on — mapped to PosterSong at
- * this boundary via PlaylistSong.song (the Room Song relation model).
- * If segmentation (or the inpainting after it) fails — ML Kit's beta
- * selfie segmentation can still fail on some photos/devices —
- * processing does NOT fail: the poster is built in an honest fallback
- * mode (original photo as the full background, no subject cutout, no
- * inpainting; [PosterProject.subjectCutoutAvailable] = false) and the
- * editor shows a notice saying so. No fake cutout is ever fabricated.
- * Every processing stage logs its failures to Logcat under the
- * "PhotoPoster" tag with the stage name; the UI only ever shows clean
- * Indonesian messages.
+ * query LocalPlaylistViewModel is built on — mapped to the engine's
+ * PosterSong at this boundary (see PosterSongBridge).
  *
- * The editor's add-card picker draws from the same playlist's songs
- * (excluding songs already on cards); removal keeps at least
- * [PosterProject.MIN_CARDS] cards.
+ * Exports: Picture (PNG/JPEG at 1080x1920), Video (MP4 loop of
+ * 8/10/12/15 s via PosterVideoJob + Media3 Transformer, WITH a song
+ * segment as AAC audio when the chosen song is a local file whose id
+ * is its content/file Uri; otherwise the export is silent and the
+ * sound option is disabled in the sheet), and Motion Photo (a true
+ * Google Motion Photo 1.0 *.MP.jpg: the JPEG still with the same loop
+ * MP4 embedded).
  */
 
 package app.kordex.photoposter
@@ -32,11 +36,29 @@ package app.kordex.photoposter
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.net.Uri
 import android.util.Log
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.core.net.toUri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.kordex.db.MusicDatabase
+import app.kordex.photoposter.cutout.CutoutProblem
+import app.kordex.photoposter.cutout.PersonCutout
+import app.kordex.photoposter.export.MotionPhoto
+import app.kordex.photoposter.export.PosterVideoJob
+import app.kordex.photoposter.export.VideoQuality
+import app.kordex.photoposter.motion.MotionPreview
+import app.kordex.photoposter.render.CardFonts
+import app.kordex.photoposter.render.CoverColors
+import app.kordex.photoposter.render.PhotoLayer
+import app.kordex.photoposter.render.PosterRenderer
+import app.kordex.photoposter.render.RenderInput
+import app.kordex.photoposter.render.SceneMode
+import app.kordex.utils.isLocalMediaId
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -50,6 +72,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 sealed interface PhotoPosterUiState {
@@ -57,10 +81,10 @@ sealed interface PhotoPosterUiState {
     data object LoadingSongs : PhotoPosterUiState
 
     /**
-     * First step: pick [PosterProject.MIN_CARDS]..[PosterProject.MAX_CARDS]
-     * songs from the playlist. [songs] is every song in the playlist (in
-     * playlist order); [selectedIds] holds the picked song ids in pick
-     * order — that order becomes the card order.
+     * First step: pick [POSTER_MIN_SONGS]..[POSTER_MAX_SONGS] songs from
+     * the playlist. [songs] is every song in the playlist (in playlist
+     * order); [selectedIds] holds the picked song ids in pick order —
+     * that order becomes the card order.
      */
     data class PickSongs(
         val songs: List<PosterSong>,
@@ -70,13 +94,15 @@ sealed interface PhotoPosterUiState {
     /** Songs confirmed, no photo chosen yet — show the photo picker prompt. */
     data object NeedPhoto : PhotoPosterUiState
 
-    /** Decode / segmentation / inpainting is running; [stageText] says which step. */
+    /** Decode / cut-out is running; [stageText] says which step. */
     data class Processing(
         val stageText: String,
     ) : PhotoPosterUiState
 
     data class Ready(
-        val project: PosterProject,
+        val doc: PosterDoc,
+        /** Honest notice about the cut-out, or null when it worked fully. */
+        val cutoutNotice: String? = null,
     ) : PhotoPosterUiState
 
     data class Failed(
@@ -94,7 +120,7 @@ sealed interface PhotoPosterExportState {
 
     data class Completed(
         val filePath: String,
-        val isLive: Boolean,
+        val output: MotionOutput,
         val mimeType: String,
         val savedToGallery: Boolean = false,
     ) : PhotoPosterExportState
@@ -103,6 +129,15 @@ sealed interface PhotoPosterExportState {
         val message: String,
     ) : PhotoPosterExportState
 }
+
+/** What the export sheet asks for; [soundSongIndex] indexes [PosterDoc.songs]. */
+data class PosterExportRequest(
+    val output: MotionOutput,
+    val format: ExportFormat = ExportFormat.PNG,
+    val lengthSec: Int = 10,
+    val sound: Boolean = true,
+    val soundSongIndex: Int = 0,
+)
 
 @HiltViewModel
 class PhotoPosterViewModel
@@ -127,23 +162,55 @@ class PhotoPosterViewModel
         private val _pickerSongs = MutableStateFlow<List<PosterSong>>(emptyList())
         val pickerSongs: StateFlow<List<PosterSong>> = _pickerSongs.asStateFlow()
 
+        /** True while the editor shows the animated (motion) preview. */
+        private val _livePreview = MutableStateFlow(false)
+        val livePreview: StateFlow<Boolean> = _livePreview.asStateFlow()
+
         /** Every song in the playlist, in playlist order (deduped by id). */
         private var playlistSongs: List<PosterSong> = emptyList()
 
         /** The songs confirmed in the picker step, in pick order. */
         private var selectedSongs: List<PosterSong> = emptyList()
 
+        // -- Engine assets for the current photo -------------------------
+
+        private var fullPhoto: Bitmap? = null
+        private var fullMask: Bitmap? = null
+        private var personBox: RectF? = null
+        private var highlights: List<app.kordex.photoposter.render.Highlight> = emptyList()
+        private var previewPhoto: Bitmap? = null
+        private var previewMask: Bitmap? = null
+        private var previewPerson: Bitmap? = null
+
+        /** Artwork bitmaps by song id (null = no artwork / failed to load). */
+        private val coverCache = mutableMapOf<String, Bitmap?>()
+        private var coverColors: CoverColors = CoverColors.of(emptyList())
+        private var watermark: Bitmap? = null
+
+        private val fonts: CardFonts by lazy {
+            CardFonts(
+                bold = Typeface.create("sans-serif", Typeface.BOLD),
+                medium = Typeface.create("sans-serif-medium", Typeface.NORMAL),
+                semibold = Typeface.create("sans-serif-medium", Typeface.BOLD),
+                extraBold = Typeface.create("sans-serif-black", Typeface.NORMAL),
+            )
+        }
+
+        /** Still/preview renderer (its own instance; the motion preview has another). */
+        private val renderer = PosterRenderer()
+        private var motionPreview: MotionPreview? = null
+
+        /** Serialises every render on [renderer] (it is not thread-safe). */
+        private val renderMutex = Mutex()
+
         private var processJob: Job? = null
         private var previewJob: Job? = null
-        private var renderJob: Job? = null
         private var exportJob: Job? = null
+        private var videoJob: PosterVideoJob? = null
+        private var cutoutCancel: PersonCutout.Cancel? = null
 
-        private var assets: PhotoPosterRenderAssets? = null
-        private var renderer: PhotoPosterRenderer? = null
-        private val segmenter = SubjectSegmenter(context)
-
-        @Volatile
-        private var liveFrameRendering = false
+        /** True when the current preview bitmap is owned by the motion preview's buffer pool. */
+        private var previewFromMotion = false
 
         init {
             loadPlaylistSongs()
@@ -176,43 +243,43 @@ class PhotoPosterViewModel
                 if (song.id in state.selectedIds) {
                     state.selectedIds - song.id
                 } else {
-                    if (state.selectedIds.size >= PosterProject.MAX_CARDS) return
+                    if (state.selectedIds.size >= POSTER_MAX_SONGS) return
                     state.selectedIds + song.id
                 }
             _uiState.value = state.copy(selectedIds = selected)
         }
 
-        /** "Lanjut" in the song picker step — enabled at >= MIN_CARDS picks. */
+        /** "Lanjut" in the song picker step — enabled at >= POSTER_MIN_SONGS picks. */
         fun confirmSongSelection() {
             val state = _uiState.value as? PhotoPosterUiState.PickSongs ?: return
-            if (state.selectedIds.size !in PosterProject.MIN_CARDS..PosterProject.MAX_CARDS) return
+            if (state.selectedIds.size !in POSTER_MIN_SONGS..POSTER_MAX_SONGS) return
             val byId = state.songs.associateBy { it.id }
             selectedSongs = state.selectedIds.mapNotNull { byId[it] }
-            if (selectedSongs.size !in PosterProject.MIN_CARDS..PosterProject.MAX_CARDS) return
+            if (selectedSongs.size !in POSTER_MIN_SONGS..POSTER_MAX_SONGS) return
             _uiState.value = PhotoPosterUiState.NeedPhoto
         }
 
         fun onPhotoPicked(uriString: String) {
-            if (selectedSongs.size !in PosterProject.MIN_CARDS..PosterProject.MAX_CARDS) return
+            if (selectedSongs.size !in POSTER_MIN_SONGS..POSTER_MAX_SONGS) return
             startProcessing(uriString)
         }
 
         private fun startProcessing(uriString: String) {
             processJob?.cancel()
+            cutoutCancel?.cancel()
+            stopLivePreview()
             processJob =
                 viewModelScope.launch {
                     _exportState.value = PhotoPosterExportState.Idle
                     try {
-                        // -- Stage 1: decode --------------------------------
+                        // -- Stage 1: decode ------------------------------
                         _uiState.value = PhotoPosterUiState.Processing("Membaca foto...")
                         val photo =
-                            try {
-                                PhotoPosterBitmapLoader.decodePhoto(context, uriString)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (t: Throwable) {
-                                Log.e(TAG, "decode stage failed", t)
-                                null
+                            withContext(Dispatchers.IO) {
+                                when (val result = PhotoLoader.load(context, Uri.parse(uriString), MAX_PHOTO_SIDE)) {
+                                    is PhotoLoader.Result.Ok -> result.bitmap
+                                    else -> null
+                                }
                             }
                         if (photo == null) {
                             _uiState.value =
@@ -221,110 +288,86 @@ class PhotoPosterViewModel
                                 )
                             return@launch
                         }
+                        fullPhoto = photo
 
-                        // -- Stage 2: subject segmentation ------------------
-                        // ANY failure here (typed ML Kit error, a refine()
-                        // failure, even an Error) degrades to the no-cutout
-                        // fallback below instead of failing the poster:
-                        // segmentation is an enhancement, not a requirement,
-                        // and the beta library is unreliable on some
-                        // devices. The failure is logged with its stage.
+                        // -- Stage 2: person cut-out (MODNet / ONNX) ------
+                        // ANY problem here degrades to a poster without a
+                        // person layer (honest notice in the editor); the
+                        // poster itself never fails because of it.
                         _uiState.value =
                             PhotoPosterUiState.Processing("Memisahkan subjek foto...")
-                        var segmentation: SegmentationResult? = null
-                        var segmentationFallback = false
+                        val cancel = PersonCutout.Cancel().also { cutoutCancel = it }
+                        var mask: Bitmap? = null
+                        var notice: String? = null
+                        var shadowDirection: Float? = null
                         try {
-                            segmentation = segmenter.segment(photo)
+                            val result =
+                                withContext(Dispatchers.Default) {
+                                    PersonCutout.run(context, photo, cancel) { }
+                                }
+                            if (result.problem == null && result.mask != null) {
+                                mask = result.mask
+                                val m = result.mask
+                                personBox =
+                                    withContext(Dispatchers.Default) { PersonCutout.bounds(m) }
+                                val side =
+                                    withContext(Dispatchers.Default) { PersonCutout.lightSide(photo, m) }
+                                shadowDirection = 90f - 50f * (side / 0.15f).coerceIn(-1f, 1f)
+                            } else {
+                                notice =
+                                    when (result.problem) {
+                                        CutoutProblem.NO_PERSON ->
+                                            "Nggak ada orang yang terdeteksi di foto ini — poster dibuat tanpa potongan subjek. Kartu tetap bisa diatur & diekspor."
+                                        else ->
+                                            "Pemisahan subjek nggak tersedia di HP ini — poster dibuat tanpa potongan subjek. Kartu tetap bisa diatur & diekspor."
+                                    }
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (t: Throwable) {
-                            Log.e(
-                                TAG,
-                                "segmentation stage failed; degrading to no-cutout fallback",
-                                t,
-                            )
-                            segmentationFallback = true
+                            Log.e(TAG, "cut-out stage failed; continuing without a person layer", t)
+                            notice =
+                                "Pemisahan subjek nggak tersedia di HP ini — poster dibuat tanpa potongan subjek. Kartu tetap bisa diatur & diekspor."
                         }
+                        fullMask = mask
 
-                        // -- Stage 3: background inpainting -----------------
-                        // Primary path only (segmentation succeeded). ANY
-                        // failure — including OutOfMemoryError from the
-                        // Telea fill on a low-RAM device — degrades to the
-                        // same fallback: original photo as the background,
-                        // no cutout layer, no inpainting.
-                        var background: Bitmap = photo
-                        var cutout: Bitmap? = null
-                        val seg = segmentation
-                        if (seg != null) {
-                            _uiState.value =
-                                PhotoPosterUiState.Processing("Mengisi latar belakang...")
-                            try {
-                                background =
-                                    withContext(Dispatchers.Default) {
-                                        BackgroundInpainter.inpaint(photo, seg.maskBitmap)
-                                    }
-                                cutout = seg.cutoutBitmap
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (t: Throwable) {
-                                Log.e(
-                                    TAG,
-                                    "inpainting stage failed; degrading to no-cutout fallback",
-                                    t,
-                                )
-                                segmentationFallback = true
-                                background = photo
-                                cutout = null
-                            }
-                        }
+                        highlights =
+                            withContext(Dispatchers.Default) { PhotoLoader.highlights(photo) }
 
-                        // The cards are exactly the songs confirmed in
-                        // the picker step, in pick order — the picker
-                        // already enforced MIN_CARDS..MAX_CARDS, so the
-                        // factory's require cannot trip from a valid flow;
-                        // the catch stays as an honest safety net.
-                        val project =
-                            try {
-                                PhotoPosterFactory.newProject(
-                                    photoUri = uriString,
-                                    songs = selectedSongs,
-                                    mode = PosterMode.PHOTO,
-                                    subjectCutoutAvailable = !segmentationFallback,
-                                )
-                            } catch (e: IllegalArgumentException) {
-                                Log.e(TAG, "project creation rejected the picked songs", e)
-                                _uiState.value =
-                                    PhotoPosterUiState.Failed(
-                                        "Poster butuh ${PosterProject.MIN_CARDS}–${PosterProject.MAX_CARDS} lagu, " +
-                                            "tapi pilihan lagu nggak valid. Coba pilih lagi ya.",
-                                    )
-                                return@launch
-                            }
-
+                        // -- Stage 3: document + artwork -------------------
                         _uiState.value =
                             PhotoPosterUiState.Processing("Memuat sampul lagu...")
-                        val artwork = PhotoPosterBitmapLoader.loadArtworkMap(context, project)
-
-                        assets =
-                            PhotoPosterRenderAssets(
-                                backgroundBitmap = background,
-                                cutoutBitmap = cutout,
-                                artworkBySongId = artwork,
+                        val songs = selectedSongs
+                        val cards = PosterLayouts.arrange(Arrangement.ORBIT, songs.size, PosterShape.R9x16)
+                        val glass =
+                            if (shadowDirection != null) {
+                                GlassStyle(shadowDirection = shadowDirection)
+                            } else {
+                                GlassStyle()
+                            }
+                        val doc =
+                            PosterDoc(
+                                shape = PosterShape.R9x16,
+                                songs = songs,
+                                cards = cards,
+                                arrangement = Arrangement.ORBIT,
+                                glass = glass,
+                                background = Background.ORIGINAL,
                             )
-                        _uiState.value = PhotoPosterUiState.Ready(project)
-                        renderPreviewNow(timeMs = 0L)
+                        loadCovers(songs)
+                        refreshCoverColors(doc)
+                        if (watermark == null) {
+                            watermark =
+                                withContext(Dispatchers.IO) { PosterArtworkLoader.loadWatermark(context) }
+                        }
+                        buildPreviewLayers()
+                        _uiState.value = PhotoPosterUiState.Ready(doc, cutoutNotice = notice)
+                        renderPreviewNow()
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (e: SubjectSegmentationException) {
-                        // Safety net only: segmentation failures are handled
-                        // per-stage above (fallback mode), so this should be
-                        // unreachable in practice.
-                        Log.e(TAG, "segmentation exception escaped stage handling", e)
-                        _uiState.value =
-                            PhotoPosterUiState.Failed(segmentationMessage(e))
                     } catch (e: Exception) {
-                        // Never surface a raw exception message (e.g. an ML Kit
-                        // NPE's) — the user gets a clean, generic explanation.
+                        // Never surface a raw exception message — the user
+                        // gets a clean, generic explanation.
                         Log.e(TAG, "processing failed outside a guarded stage", e)
                         _uiState.value =
                             PhotoPosterUiState.Failed(
@@ -334,98 +377,199 @@ class PhotoPosterViewModel
                 }
         }
 
-        private fun segmentationMessage(e: SubjectSegmentationException): String =
-            when (e.kind) {
-                SegmentationErrorKind.NO_SUBJECT_FOUND ->
-                    "Tidak ada subjek yang terdeteksi di foto ini. " +
-                        "Coba foto dengan subjek yang lebih jelas di depan latar."
-                SegmentationErrorKind.INVALID_INPUT ->
-                    "Foto ini tidak valid untuk segmentasi. Coba pilih foto lain."
-                SegmentationErrorKind.SEGMENTATION_FAILED ->
-                    "Segmentasi subjek gagal. Coba lagi dengan foto lain."
+        // -- Render inputs ---------------------------------------------------
+
+        private fun coversFor(doc: PosterDoc): List<Bitmap?> = doc.songs.map { coverCache[it.id] }
+
+        private suspend fun loadCovers(songs: List<PosterSong>) {
+            for (song in songs) {
+                if (song.id !in coverCache) {
+                    coverCache[song.id] = PosterArtworkLoader.loadArtwork(context, song.coverUrl)
+                }
             }
+            val ready = _uiState.value as? PhotoPosterUiState.Ready
+            val doc = ready?.doc
+            if (doc != null) coverColors = CoverColors.of(coversFor(doc))
+        }
 
-        // -- Editing ---------------------------------------------------------
+        private fun refreshCoverColors(doc: PosterDoc) {
+            coverColors = CoverColors.of(coversFor(doc))
+        }
 
-        private fun updateProject(transform: (PosterProject) -> PosterProject) {
+        /** Downscaled photo/mask/person for the editor preview (the export rebuilds at full size). */
+        private suspend fun buildPreviewLayers() {
+            val photo = fullPhoto ?: return
+            withContext(Dispatchers.Default) {
+                val scale = PREVIEW_PHOTO_WIDTH.toFloat() / photo.width
+                if (scale < 1f) {
+                    val pw = PREVIEW_PHOTO_WIDTH
+                    val ph = (photo.height * scale).toInt().coerceAtLeast(1)
+                    previewPhoto = Bitmap.createScaledBitmap(photo, pw, ph, true)
+                    previewMask =
+                        fullMask?.let { Bitmap.createScaledBitmap(it, pw, ph, true) }
+                } else {
+                    previewPhoto = photo
+                    previewMask = fullMask
+                }
+                previewPerson =
+                    if (previewPhoto != null && previewMask != null) {
+                        PersonCutout.personLayer(previewPhoto!!, previewMask!!)
+                    } else {
+                        null
+                    }
+            }
+        }
+
+        private fun previewInput(doc: PosterDoc): RenderInput {
+            val photo = previewPhoto
+            val layer =
+                if (photo != null && fullPhoto != null) {
+                    PhotoLayer(photo, fullPhoto!!.width, fullPhoto!!.height, previewPerson, previewMask)
+                } else {
+                    null
+                }
+            return RenderInput(
+                covers = coversFor(doc),
+                coverColors = coverColors,
+                photo = layer,
+                highlights = highlights,
+                userStickers = emptyMap(),
+                userStickerAlpha = emptyMap(),
+                fonts = fonts,
+                personBox = personBox,
+                watermark = watermark,
+            )
+        }
+
+        private suspend fun fullInput(doc: PosterDoc, person: Bitmap?): RenderInput {
+            val photo = fullPhoto
+            val layer =
+                if (photo != null) {
+                    PhotoLayer(photo, photo.width, photo.height, person, fullMask)
+                } else {
+                    null
+                }
+            return RenderInput(
+                covers = coversFor(doc),
+                coverColors = coverColors,
+                photo = layer,
+                highlights = highlights,
+                userStickers = emptyMap(),
+                userStickerAlpha = emptyMap(),
+                fonts = fonts,
+                personBox = personBox,
+                watermark = watermark,
+            )
+        }
+
+        // -- Editing -----------------------------------------------------------
+
+        private fun updateDoc(transform: (PosterDoc) -> PosterDoc) {
             val ready = _uiState.value as? PhotoPosterUiState.Ready ?: return
-            _uiState.value = PhotoPosterUiState.Ready(transform(ready.project))
+            val newDoc = transform(ready.doc)
+            if (newDoc === ready.doc) return
+            _uiState.value = ready.copy(doc = newDoc)
+            afterDocChanged(newDoc)
         }
 
-        fun setMode(mode: PosterMode) {
-            updateProject { it.copy(mode = mode) }
-            renderPreviewNow(timeMs = 0L)
+        private fun afterDocChanged(doc: PosterDoc) {
+            if (_livePreview.value) {
+                pushMotionRequest(doc)
+            } else {
+                schedulePreviewRender()
+            }
         }
 
-        /** Drag update for a card centre (normalised). Preview render is debounced. */
-        fun moveCard(index: Int, x: Float, y: Float) {
-            updateProject { project ->
-                if (index !in project.cards.indices) return@updateProject project
+        /** Drag update for a card centre (normalised 0..1 over the poster). */
+        fun moveCard(index: Int, nx: Float, ny: Float) {
+            updateDoc { doc ->
+                if (index !in doc.cards.indices) return@updateDoc doc
                 val cards =
-                    project.cards.mapIndexed { i, card ->
+                    doc.cards.mapIndexed { i, card ->
                         if (i == index) {
-                            card.copy(
-                                x = x.coerceIn(0.05f, 0.95f),
-                                y = y.coerceIn(0.03f, 0.97f),
+                            PosterLayouts.safety(
+                                card.copy(x = nx * doc.w, y = ny * doc.h, moved = true),
+                                doc.shape,
                             )
                         } else {
                             card
                         }
                     }
-                project.copy(cards = cards)
+                doc.copy(cards = cards)
             }
-            schedulePreviewRender()
-        }
-
-        /** Drag update for a sparkle centre (normalised). Preview render is debounced. */
-        fun moveSparkle(index: Int, x: Float, y: Float) {
-            updateProject { project ->
-                if (index !in project.sparkles.indices) return@updateProject project
-                val sparkles =
-                    project.sparkles.mapIndexed { i, sparkle ->
-                        if (i == index) {
-                            sparkle.copy(
-                                x = x.coerceIn(0.02f, 0.98f),
-                                y = y.coerceIn(0.02f, 0.98f),
-                            )
-                        } else {
-                            sparkle
-                        }
-                    }
-                project.copy(sparkles = sparkles)
-            }
-            schedulePreviewRender()
         }
 
         fun onDragEnd() {
-            renderPreviewNow(timeMs = 0L)
+            val ready = _uiState.value as? PhotoPosterUiState.Ready ?: return
+            if (!_livePreview.value) renderPreviewNow()
+        }
+
+        fun setArrangement(kind: Arrangement) {
+            updateDoc { doc ->
+                if (doc.arrangement == kind) return@updateDoc doc
+                val arranged = PosterLayouts.arrange(kind, doc.songs.size, doc.shape)
+                // Cards the user already placed keep their place (the
+                // engine's rule); the rest follow the new arrangement.
+                val cards =
+                    arranged.mapIndexed { i, fresh ->
+                        val old = doc.cards.getOrNull(i)
+                        if (old != null && old.moved) old else fresh
+                    }
+                doc.copy(arrangement = kind, cards = cards)
+            }
+        }
+
+        fun setBackground(background: Background) {
+            updateDoc { doc ->
+                if (doc.background == background) return@updateDoc doc
+                doc.copy(background = background)
+            }
+        }
+
+        fun setGlassPreset(preset: GlassPreset) {
+            updateDoc { doc ->
+                doc.copy(
+                    glass =
+                        doc.glass.copy(
+                            frost = preset.frost,
+                            opacity = preset.opacity,
+                            reflection = preset.reflection,
+                        ),
+                )
+            }
+        }
+
+        /** Glint ("Kilau") strength 0..1 — the engine's Look.sparkle. */
+        fun setSparkle(value: Float) {
+            updateDoc { doc -> doc.copy(look = doc.look.copy(sparkle = value.coerceIn(0f, 1f))) }
         }
 
         fun addCard(song: PosterSong) {
             val ready = _uiState.value as? PhotoPosterUiState.Ready ?: return
-            if (ready.project.cards.size >= PosterProject.MAX_CARDS) return
-            if (ready.project.cards.any { it.song.id == song.id }) return
-            val newSize = ready.project.cards.size + 1
-            val (x, y) = PhotoPosterFactory.defaultCardPositions(newSize).last()
-            val card = PosterCardState(song = song, x = x, y = y, progress = 0f)
-            updateProject { it.copy(cards = it.cards + card) }
-            // Load the new card's artwork, then re-render.
+            val doc = ready.doc
+            if (doc.songs.size >= POSTER_MAX_SONGS) return
+            if (doc.songs.any { it.id == song.id }) return
+            val newSongs = doc.songs + song
+            val arranged = PosterLayouts.arrange(doc.arrangement, newSongs.size, doc.shape)
+            val cards = doc.cards + arranged.last()
+            _uiState.value = ready.copy(doc = doc.copy(songs = newSongs, cards = cards))
             viewModelScope.launch {
-                val bitmap = PhotoPosterBitmapLoader.loadArtwork(context, song.artworkRef)
-                val current = assets ?: return@launch
-                assets = current.copy(artworkBySongId = current.artworkBySongId + (song.id to bitmap))
-                renderPreviewNow(timeMs = 0L)
+                loadCovers(newSongs)
+                refreshCoverColors((_uiState.value as? PhotoPosterUiState.Ready)?.doc ?: doc)
+                afterDocChanged((_uiState.value as? PhotoPosterUiState.Ready)?.doc ?: doc)
             }
-            renderPreviewNow(timeMs = 0L)
         }
 
         fun removeCard(index: Int) {
             val ready = _uiState.value as? PhotoPosterUiState.Ready ?: return
-            if (ready.project.cards.size <= PosterProject.MIN_CARDS || index !in ready.project.cards.indices) return
-            updateProject { project ->
-                project.copy(cards = project.cards.filterIndexed { i, _ -> i != index })
-            }
-            renderPreviewNow(timeMs = 0L)
+            val doc = ready.doc
+            if (doc.songs.size <= POSTER_MIN_SONGS || index !in doc.songs.indices) return
+            val newSongs = doc.songs.filterIndexed { i, _ -> i != index }
+            val newCards = doc.cards.filterIndexed { i, _ -> i != index }
+            val newDoc = doc.copy(songs = newSongs, cards = newCards)
+            _uiState.value = ready.copy(doc = newDoc)
+            refreshCoverColors(newDoc)
+            afterDocChanged(newDoc)
         }
 
         // -- Editor add-card picker --------------------------------------------
@@ -438,141 +582,320 @@ class PhotoPosterViewModel
                 _pickerSongs.value = playlistSongs
                 return
             }
-            val inCards = ready.project.cards.map { it.song.id }.toSet()
+            val inCards = ready.doc.songs.map { it.id }.toSet()
             _pickerSongs.value = playlistSongs.filter { it.id !in inCards }
         }
 
-        // -- Preview -----------------------------------------------------------
+        // -- Preview -------------------------------------------------------------
 
-        private fun previewSize(project: PosterProject): Pair<Int, Int> =
-            if (project.mode == PosterMode.LIVE) {
-                // Animated live preview runs at a smaller size so the frame
-                // loop stays cheap; exports always use full 1080x1920 assets.
-                PREVIEW_LIVE_WIDTH to PREVIEW_LIVE_HEIGHT
-            } else {
-                PREVIEW_WIDTH to PREVIEW_HEIGHT
-            }
+        fun renderPreviewNow() {
+            val ready = _uiState.value as? PhotoPosterUiState.Ready ?: return
+            val doc = ready.doc
+            previewJob?.cancel()
+            previewJob =
+                viewModelScope.launch {
+                    val rendered =
+                        renderMutex.withLock {
+                            withContext(Dispatchers.Default) {
+                                runCatching {
+                                    renderer.render(doc, previewInput(doc), PREVIEW_OUT_SCALE, full = false)
+                                }.getOrNull()
+                            }
+                        }
+                    if (rendered != null) {
+                        val old = _previewBitmap.value
+                        val oldWasMotion = previewFromMotion
+                        _previewBitmap.value = rendered
+                        previewFromMotion = false
+                        // Recycle only stills we rendered ourselves — motion
+                        // frames belong to the motion preview's buffer pool.
+                        if (old != null && old !== rendered && !oldWasMotion && !old.isRecycled) {
+                            old.recycle()
+                        }
+                    }
+                }
+        }
 
         private fun schedulePreviewRender() {
             previewJob?.cancel()
             previewJob =
                 viewModelScope.launch {
                     delay(PREVIEW_DEBOUNCE_MS)
-                    renderPreviewNow(timeMs = 0L)
+                    renderPreviewNow()
                 }
         }
 
-        fun renderPreviewNow(timeMs: Long) {
+        // -- Live (motion) preview ----------------------------------------------
+
+        fun setLivePreview(on: Boolean) {
             val ready = _uiState.value as? PhotoPosterUiState.Ready ?: return
-            val currentAssets = assets ?: return
-            // The renderer is single-instance stateful (glass backdrop cache):
-            // never let two preview renders run on it at the same time.
-            renderJob?.cancel()
-            renderJob =
-                viewModelScope.launch {
-                val rendered =
-                    withContext(Dispatchers.Default) {
-                        val r = renderer ?: PhotoPosterRenderer(context).also { renderer = it }
-                        val (w, h) = previewSize(ready.project)
-                        r.renderToBitmap(ready.project, currentAssets, timeMs = timeMs, width = w, height = h)
-                    }
-                val old = _previewBitmap.value
-                _previewBitmap.value = rendered
-                if (old != null && old !== rendered && !old.isRecycled) old.recycle()
+            if (on == _livePreview.value) return
+            _livePreview.value = on
+            if (on) {
+                pushMotionRequest(ready.doc)
+            } else {
+                stopLivePreview()
+                renderPreviewNow()
             }
         }
 
-        /**
-         * One LIVE-preview frame. Frames are dropped (not queued) while a
-         * previous frame is still rendering, so the loop in the screen can
-         * tick freely without piling up renders.
-         */
-        fun renderLiveFrame(timeMs: Long) {
-            if (liveFrameRendering) return
-            val ready = _uiState.value as? PhotoPosterUiState.Ready ?: return
-            if (ready.project.mode != PosterMode.LIVE) return
-            val currentAssets = assets ?: return
-            liveFrameRendering = true
-            viewModelScope.launch {
-                try {
-                    val rendered =
-                        withContext(Dispatchers.Default) {
-                            val r = renderer ?: PhotoPosterRenderer(context).also { renderer = it }
-                            val (w, h) = previewSize(ready.project)
-                            r.renderToBitmap(ready.project, currentAssets, timeMs = timeMs, width = w, height = h)
+        private fun pushMotionRequest(doc: PosterDoc) {
+            val mp =
+                motionPreview
+                    ?: MotionPreview(PosterRenderer()) { frame ->
+                        val bmp = frame?.image?.asAndroidBitmap()
+                        if (bmp != null) {
+                            previewFromMotion = true
+                            _previewBitmap.value = bmp
                         }
-                    val old = _previewBitmap.value
-                    _previewBitmap.value = rendered
-                    if (old != null && old !== rendered && !old.isRecycled) old.recycle()
-                } finally {
-                    liveFrameRendering = false
-                }
-            }
+                    }.also { motionPreview = it }
+            val lengthMs = doc.motion.lengthSec * 1000L
+            mp.show(
+                MotionPreview.Request(
+                    doc = doc,
+                    input = previewInput(doc),
+                    width = PREVIEW_LIVE_WIDTH,
+                    height = PREVIEW_LIVE_HEIGHT,
+                    lite = true,
+                    mode = SceneMode.MOTION,
+                    lengthMs = lengthMs,
+                ),
+            )
         }
 
-        // -- Export --------------------------------------------------------------
+        private fun stopLivePreview() {
+            motionPreview?.show(null)
+            if (_livePreview.value) _livePreview.value = false
+        }
 
-        fun startExport() {
+        // -- Export ---------------------------------------------------------------
+
+        /** True when [song] can be heard in a moving poster: it is a local file (its id is its Uri). */
+        fun isSoundAvailable(song: PosterSong): Boolean = song.id.isLocalMediaId()
+
+        fun startExport(request: PosterExportRequest) {
             val ready = _uiState.value as? PhotoPosterUiState.Ready ?: return
-            val currentAssets = assets ?: return
             if (exportJob?.isActive == true) return
-            val project = ready.project
+            val baseDoc = ready.doc
+            val soundSong = baseDoc.songs.getOrNull(request.soundSongIndex)
+            val soundOn = request.sound && soundSong != null && isSoundAvailable(soundSong)
+            val doc =
+                baseDoc.copy(
+                    format = request.format,
+                    motion =
+                        MotionChoice(
+                            output = request.output,
+                            lengthSec = request.lengthSec,
+                            sound = if (soundOn) PosterSound.SONG else PosterSound.NONE,
+                            songIndex = request.soundSongIndex.coerceIn(0, (baseDoc.songs.size - 1).coerceAtLeast(0)),
+                        ),
+                )
             exportJob =
                 viewModelScope.launch {
-                    _exportState.value = PhotoPosterExportState.Rendering(0f, "Menyiapkan...")
-                    if (project.mode == PosterMode.PHOTO) {
-                        val result =
-                            PhotoPosterExporter.exportStill(
-                                context = context,
-                                project = project,
-                                assets = currentAssets,
-                                format = StillImageFormat.PNG,
-                            )
-                        result.fold(
-                            onSuccess = { file ->
-                                _exportState.value =
-                                    PhotoPosterExportState.Completed(
-                                        filePath = file.absolutePath,
-                                        isLive = false,
-                                        mimeType = StillImageFormat.PNG.mimeType,
-                                    )
-                            },
-                            onFailure = {
-                                _exportState.value =
-                                    PhotoPosterExportState.Failed("Ekspor gagal. Coba lagi.")
-                            },
-                        )
-                    } else {
-                        val result =
-                            PhotoPosterExporter.exportLive(
-                                context = context,
-                                project = project,
-                                assets = currentAssets,
-                                durationMs = PhotoPosterExporter.DEFAULT_LIVE_DURATION_MS,
-                                onProgress = { fraction, stage ->
-                                    _exportState.value =
-                                        PhotoPosterExportState.Rendering(fraction, stage)
-                                },
-                            )
-                        result.fold(
-                            onSuccess = { liveResult ->
-                                _exportState.value =
-                                    PhotoPosterExportState.Completed(
-                                        filePath = liveResult.file.absolutePath,
-                                        isLive = true,
-                                        mimeType = "video/mp4",
-                                    )
-                            },
-                            onFailure = {
-                                _exportState.value =
-                                    PhotoPosterExportState.Failed("Ekspor gagal. Coba lagi.")
-                            },
-                        )
+                    _exportState.value =
+                        PhotoPosterExportState.Rendering(0f, "Menyiapkan...")
+                    try {
+                        when (request.output) {
+                            MotionOutput.PICTURE -> exportPicture(doc)
+                            MotionOutput.VIDEO -> exportVideo(doc, motionPhoto = false)
+                            MotionOutput.MOTION_PHOTO -> exportVideo(doc, motionPhoto = true)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "export failed", t)
+                        _exportState.value =
+                            PhotoPosterExportState.Failed("Ekspor gagal. Coba lagi.")
                     }
                 }
         }
 
+        private suspend fun exportPicture(doc: PosterDoc) {
+            val bmp =
+                renderMutex.withLock {
+                    withContext(Dispatchers.Default) { renderFull(doc) }
+                }
+            if (bmp == null) {
+                _exportState.value = PhotoPosterExportState.Failed("Ekspor gagal. Coba lagi.")
+                return
+            }
+            val format = doc.format
+            val ext = if (format == ExportFormat.PNG) "png" else "jpg"
+            val mime = if (format == ExportFormat.PNG) "image/png" else "image/jpeg"
+            val file = File(exportDir(), "Kordex-Poster-${timestamp()}.$ext")
+            val ok =
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        file.outputStream().use { out -> writeStill(bmp, format, out) }
+                        file.length() > 0
+                    }.getOrDefault(false)
+                }
+            bmp.recycle()
+            _exportState.value =
+                if (ok) {
+                    PhotoPosterExportState.Completed(file.absolutePath, MotionOutput.PICTURE, mime)
+                } else {
+                    PhotoPosterExportState.Failed("Ekspor gagal. Coba lagi.")
+                }
+        }
+
+        private suspend fun exportVideo(doc: PosterDoc, motionPhoto: Boolean) {
+            val input =
+                renderMutex.withLock {
+                    withContext(Dispatchers.Default) { buildFullInput(doc) }
+                }
+            val offered = VideoQuality.Encoders.heights(doc.shape)
+            val fallback = if (PersonCutout.lowRam(context)) 720 else 1080
+            val height = VideoQuality.height(VideoQuality.DEFAULT_HEIGHT_CHOICE, fallback, offered)
+            val fps = VideoQuality.fps(VideoQuality.DEFAULT_FPS, VideoQuality.Encoders.fps(doc.shape, height))
+            val base = "Kordex-Poster-${timestamp()}"
+            val mp4 = File(exportDir(), "$base.mp4")
+            val job =
+                PosterVideoJob(
+                    context = context,
+                    doc = doc,
+                    input = input,
+                    sizeClass = height,
+                    fps = fps,
+                    playingMs = -1L,
+                    out = mp4,
+                    audioResolver = { song, _ ->
+                        if (song.id.isLocalMediaId()) song.id.toUri() else null
+                    },
+                )
+            videoJob = job
+            try {
+                withContext(Dispatchers.Default) { job.prepare() }
+            } catch (t: Throwable) {
+                Log.e(TAG, "video export could not start", t)
+                videoJob = null
+                input.photo?.person?.recycle()
+                _exportState.value = PhotoPosterExportState.Failed("Ekspor gagal. Coba lagi.")
+                return
+            }
+            val done =
+                kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
+                    job.start(
+                        onDone = { _, _ -> if (cont.isActive) cont.resume(true) {} },
+                        onError = { if (cont.isActive) cont.resume(false) {} },
+                    )
+                    cont.invokeOnCancellation { job.cancel() }
+                    // progress polling on a side job
+                    viewModelScope.launch {
+                        while (cont.isActive) {
+                            _exportState.value =
+                                PhotoPosterExportState.Rendering(
+                                    job.progress * if (motionPhoto) 0.92f else 1f,
+                                    "Membuat video...",
+                                )
+                            delay(120)
+                        }
+                    }
+                }
+            videoJob = null
+            // The job is finished with the input; its person layer was built
+            // for this export only (renderFull builds its own).
+            input.photo?.person?.recycle()
+            if (!done || !mp4.exists() || mp4.length() <= 0L) {
+                _exportState.value = PhotoPosterExportState.Failed("Ekspor gagal. Coba lagi.")
+                return
+            }
+            if (!motionPhoto) {
+                _exportState.value =
+                    PhotoPosterExportState.Completed(mp4.absolutePath, MotionOutput.VIDEO, "video/mp4")
+                return
+            }
+            // Motion Photo: the JPEG still with the same loop MP4 inside it.
+            _exportState.value = PhotoPosterExportState.Rendering(0.95f, "Membuat foto bergerak...")
+            val bmp =
+                renderMutex.withLock {
+                    withContext(Dispatchers.Default) { renderFull(doc) }
+                }
+            if (bmp == null) {
+                _exportState.value = PhotoPosterExportState.Failed("Ekspor gagal. Coba lagi.")
+                return
+            }
+            val target = File(exportDir(), MotionPhoto.fileName(base))
+            val ok =
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val jpeg =
+                            java.io.ByteArrayOutputStream()
+                                .also { writeStill(bmp, ExportFormat.JPEG, it) }
+                                .toByteArray()
+                        MotionPhoto.write(jpeg, mp4, target, presentationTimestampUs = 0)
+                        target.length() > 0
+                    }.getOrDefault(false)
+                }
+            bmp.recycle()
+            mp4.delete()
+            _exportState.value =
+                if (ok) {
+                    PhotoPosterExportState.Completed(target.absolutePath, MotionOutput.MOTION_PHOTO, "image/jpeg")
+                } else {
+                    PhotoPosterExportState.Failed("Ekspor gagal. Coba lagi.")
+                }
+        }
+
+        /** Full-size still render on a throwaway renderer (the Auvalys export pattern). */
+        private fun renderFull(doc: PosterDoc): Bitmap? {
+            val exportRenderer = PosterRenderer()
+            return try {
+                val photo = fullPhoto ?: return null
+                val person =
+                    fullMask?.let { PersonCutout.personLayer(photo, it) }
+                val input =
+                    RenderInput(
+                        covers = coversFor(doc),
+                        coverColors = coverColors,
+                        photo = PhotoLayer(photo, photo.width, photo.height, person, fullMask),
+                        highlights = highlights,
+                        userStickers = emptyMap(),
+                        userStickerAlpha = emptyMap(),
+                        fonts = fonts,
+                        personBox = personBox,
+                        watermark = watermark,
+                    )
+                val out = exportRenderer.render(doc, input, 1f, full = true)
+                person?.recycle()
+                out
+            } catch (e: OutOfMemoryError) {
+                System.gc()
+                null
+            } catch (t: Throwable) {
+                Log.w(TAG, "full render failed", t)
+                null
+            } finally {
+                exportRenderer.clear()
+            }
+        }
+
+        /** Full-size input for the video job; the job's renderer builds the person layer itself per frame. */
+        private suspend fun buildFullInput(doc: PosterDoc): RenderInput {
+            val photo = fullPhoto ?: error("no photo")
+            val person =
+                withContext(Dispatchers.Default) {
+                    fullMask?.let { PersonCutout.personLayer(photo, it) }
+                }
+            return fullInput(doc, person)
+        }
+
+        private fun writeStill(bmp: Bitmap, format: ExportFormat, out: java.io.OutputStream): Boolean {
+            val compressFormat =
+                if (format == ExportFormat.PNG) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+            val quality = if (format == ExportFormat.PNG) 100 else 92
+            return runCatching { bmp.compress(compressFormat, quality, out) }.getOrDefault(false)
+        }
+
+        private fun exportDir(): File =
+            File(context.cacheDir, "poster-exports").apply { mkdirs() }
+
+        private fun timestamp(): String =
+            java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+
         fun cancelExport() {
+            videoJob?.cancel()
+            videoJob = null
             exportJob?.cancel()
             exportJob = null
             _exportState.value = PhotoPosterExportState.Idle
@@ -588,10 +911,10 @@ class PhotoPosterViewModel
             val completed = _exportState.value as? PhotoPosterExportState.Completed ?: return false
             val file = File(completed.filePath)
             val uri =
-                if (completed.isLive) {
-                    PhotoPosterExporter.saveLiveToGallery(context, file)
+                if (completed.output == MotionOutput.VIDEO) {
+                    PosterGallery.saveVideoToGallery(context, file)
                 } else {
-                    PhotoPosterExporter.saveStillToGallery(context, file, StillImageFormat.PNG)
+                    PosterGallery.saveImageToGallery(context, file, completed.mimeType)
                 }
             if (uri != null) {
                 _exportState.value = completed.copy(savedToGallery = true)
@@ -603,13 +926,15 @@ class PhotoPosterViewModel
             val completed = _exportState.value as? PhotoPosterExportState.Completed ?: return null
             val file = File(completed.filePath)
             if (!file.exists()) return null
-            return PhotoPosterExporter.createShareIntent(context, file, completed.mimeType)
+            return PosterGallery.createShareIntent(context, file, completed.mimeType)
         }
 
         override fun onCleared() {
-            segmenter.close()
-            renderer?.release()
-            renderer = null
+            cutoutCancel?.cancel()
+            motionPreview?.release()
+            motionPreview = null
+            PersonCutout.release()
+            renderer.clear()
             super.onCleared()
         }
 
@@ -617,10 +942,19 @@ class PhotoPosterViewModel
             /** Logcat tag for every Poster Foto pipeline stage failure. */
             private const val TAG: String = "PhotoPoster"
 
-            const val PREVIEW_WIDTH: Int = 540
-            const val PREVIEW_HEIGHT: Int = 960
-            const val PREVIEW_LIVE_WIDTH: Int = 360
-            const val PREVIEW_LIVE_HEIGHT: Int = 640
+            /** Full photo decode cap (long side): poster is 1080 wide; headroom for the breathing zoom. */
+            private const val MAX_PHOTO_SIDE: Int = 2048
+
+            /** Preview photo width; the preview layer is rendered from this downscale. */
+            private const val PREVIEW_PHOTO_WIDTH: Int = 1080
+
+            /** Still preview output: 540x960 (outScale 0.5 of 1080x1920). */
+            private const val PREVIEW_OUT_SCALE: Float = 0.5f
+
+            /** Motion preview output size (lite frames). */
+            private const val PREVIEW_LIVE_WIDTH: Int = 360
+            private const val PREVIEW_LIVE_HEIGHT: Int = 640
+
             private const val PREVIEW_DEBOUNCE_MS: Long = 90L
         }
     }

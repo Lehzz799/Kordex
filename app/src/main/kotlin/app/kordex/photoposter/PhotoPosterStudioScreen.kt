@@ -4,11 +4,14 @@
  * Studio screen for the photo-poster feature, opened from a LOCAL
  * playlist (route photo_poster_studio/{playlistId}). Flow: pick 3 to 5
  * songs from that playlist, then pick a photo with the system photo
- * picker (PickVisualMedia — no broad storage permission), let the engine
- * segment the subject + inpaint the background, then edit a live
- * preview: song cards and sparkles are draggable on the preview, mode can
- * be Foto (still PNG) or Live (6 s MP4), 3 to 5 cards, then export with
- * Save-to-Gallery / Share. Structure mirrors VideoLyricsStudioScreen.
+ * picker (PickVisualMedia — no broad storage permission), let the
+ * engine cut out the person (MODNet/ONNX, bundled model), then edit:
+ * cards are draggable on the preview, arrangement / background / glass
+ * / glint strength are adjustable, and the poster exports as a Picture
+ * (PNG/JPEG), a Video (MP4 loop, with song audio when the song is a
+ * local file) or a Motion Photo (*.MP.jpg). The rendering engine is
+ * adapted from Auvalys (GPLv3) — see assets/licenses/auvalys-NOTICE.txt.
+ * Structure mirrors VideoLyricsStudioScreen.
  */
 
 package app.kordex.photoposter
@@ -47,11 +50,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -72,10 +76,9 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import app.kordex.LocalPlayerAwareWindowInsets
+import app.kordex.photoposter.Arrangement as PosterArrangement
 import app.kordex.R
 import coil3.compose.AsyncImage
-import kotlin.math.hypot
-import kotlinx.coroutines.delay
 
 @Composable
 fun PhotoPosterStudioScreen(
@@ -88,6 +91,7 @@ fun PhotoPosterStudioScreen(
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val previewBitmap by viewModel.previewBitmap.collectAsStateWithLifecycle()
     val pickerSongs by viewModel.pickerSongs.collectAsStateWithLifecycle()
+    val livePreview by viewModel.livePreview.collectAsStateWithLifecycle()
 
     val photoPicker =
         rememberLauncherForActivityResult(
@@ -136,7 +140,7 @@ fun PhotoPosterStudioScreen(
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "Foto kamu + kartu lagu kaca • foto diam atau live",
+                    text = "Foto kamu + kartu lagu kaca • foto, video, atau foto bergerak",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -181,8 +185,8 @@ fun PhotoPosterStudioScreen(
                     )
                     Text(
                         text =
-                            "Subjek di foto bakal dipisahin dari latarnya, terus lagu " +
-                                "pilihanmu jadi kartu kaca di atasnya.",
+                            "Orang di foto bakal dipisahin dari latarnya, terus lagu " +
+                                "pilihanmu jadi kartu kaca melayang di sekelilingnya.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp, bottom = 20.dp),
@@ -228,20 +232,24 @@ fun PhotoPosterStudioScreen(
 
             is PhotoPosterUiState.Ready -> {
                 PhotoPosterEditorContent(
-                    project = state.project,
+                    state = state,
                     previewBitmap = previewBitmap,
+                    livePreview = livePreview,
                     exportState = exportState,
                     pickerSongs = pickerSongs,
+                    isSoundAvailable = { viewModel.isSoundAvailable(it) },
                     onLoadPickerSongs = { viewModel.loadPickerSongs() },
                     onPickAnotherPhoto = launchPicker,
-                    onLiveFrame = { viewModel.renderLiveFrame(it) },
-                    onSetMode = { viewModel.setMode(it) },
+                    onSetLivePreview = { viewModel.setLivePreview(it) },
                     onMoveCard = { index, x, y -> viewModel.moveCard(index, x, y) },
-                    onMoveSparkle = { index, x, y -> viewModel.moveSparkle(index, x, y) },
                     onDragEnd = { viewModel.onDragEnd() },
+                    onSetArrangement = { viewModel.setArrangement(it) },
+                    onSetBackground = { viewModel.setBackground(it) },
+                    onSetGlassPreset = { viewModel.setGlassPreset(it) },
+                    onSetSparkle = { viewModel.setSparkle(it) },
                     onAddCard = { viewModel.addCard(it) },
                     onRemoveCard = { viewModel.removeCard(it) },
-                    onExport = { viewModel.startExport() },
+                    onExport = { viewModel.startExport(it) },
                     onCancelExport = { viewModel.cancelExport() },
                     onResetExport = { viewModel.resetExport() },
                     onSaveToGallery = {
@@ -293,12 +301,12 @@ private fun PosterMessage(
 }
 
 /**
- * First step of the studio: pick [PosterProject.MIN_CARDS]..
- * [PosterProject.MAX_CARDS] songs from the playlist this studio was
- * opened from. Pick order becomes card order. Continuing is only
- * possible with at least MIN_CARDS picks — and impossible to satisfy
- * at all when the playlist itself holds fewer songs, which is said
- * honestly instead of letting the user tap in vain.
+ * First step of the studio: pick [POSTER_MIN_SONGS]..[POSTER_MAX_SONGS]
+ * songs from the playlist this studio was opened from. Pick order
+ * becomes card order. Continuing is only possible with at least
+ * POSTER_MIN_SONGS picks — and impossible to satisfy at all when the
+ * playlist itself holds fewer songs, which is said honestly instead of
+ * letting the user tap in vain.
  */
 @Composable
 private fun PhotoPosterSongPicker(
@@ -306,13 +314,11 @@ private fun PhotoPosterSongPicker(
     onToggle: (PosterSong) -> Unit,
     onConfirm: () -> Unit,
 ) {
-    val minCards = PosterProject.MIN_CARDS
-    val maxCards = PosterProject.MAX_CARDS
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Text(
-            text = "Pilih $minCards–$maxCards lagu (${state.selectedIds.size}/$maxCards)",
+            text = "Pilih $POSTER_MIN_SONGS–$POSTER_MAX_SONGS lagu (${state.selectedIds.size}/$POSTER_MAX_SONGS)",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
         )
@@ -322,7 +328,7 @@ private fun PhotoPosterSongPicker(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
         )
-        if (state.songs.size < minCards) {
+        if (state.songs.size < POSTER_MIN_SONGS) {
             Column(
                 modifier = Modifier.fillMaxSize().padding(24.dp),
                 verticalArrangement = Arrangement.Center,
@@ -335,7 +341,7 @@ private fun PhotoPosterSongPicker(
                             "Playlist ini belum punya lagu. Tambahkan lagu ke playlist ini dulu ya."
                         } else {
                             "Playlist ini cuma punya ${state.songs.size} lagu. " +
-                                "Poster butuh minimal $minCards lagu — tambahkan lagu lagi ke playlist ini ya."
+                                "Poster butuh minimal $POSTER_MIN_SONGS lagu — tambahkan lagu lagi ke playlist ini ya."
                         },
                 )
             }
@@ -352,9 +358,9 @@ private fun PhotoPosterSongPicker(
                             .clickable { onToggle(song) }
                             .padding(vertical = 6.dp),
                 ) {
-                    if (song.artworkRef != null) {
+                    if (song.coverUrl != null) {
                         AsyncImage(
-                            model = song.artworkRef,
+                            model = song.coverUrl,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier =
@@ -402,7 +408,7 @@ private fun PhotoPosterSongPicker(
         }
         Button(
             onClick = onConfirm,
-            enabled = state.selectedIds.size >= minCards,
+            enabled = state.selectedIds.size >= POSTER_MIN_SONGS,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         ) {
             Text("Lanjut")
@@ -410,54 +416,65 @@ private fun PhotoPosterSongPicker(
     }
 }
 
-/** What the current drag gesture is moving (set on drag start by hit-testing). */
-private sealed interface PosterDragTarget {
-    data class Card(val index: Int) : PosterDragTarget
+private fun PosterArrangement.label(): String =
+    when (this) {
+        PosterArrangement.ORBIT -> "Orbit"
+        PosterArrangement.STACK -> "Tumpuk"
+        PosterArrangement.ROW -> "Baris"
+        PosterArrangement.COLUMN -> "Kolom"
+        PosterArrangement.COLLAGE -> "Kolase"
+        PosterArrangement.ONE_LARGE -> "Satu Besar"
+    }
 
-    data class Sparkle(val index: Int) : PosterDragTarget
-}
+private fun Background.label(): String =
+    when (this) {
+        Background.ORIGINAL -> "Foto Asli"
+        Background.BLURRED_COVER -> "Cover Buram"
+        Background.GRADIENT -> "Gradasi"
+        Background.PLAIN -> "Polos"
+    }
+
+private fun GlassPreset.label(): String =
+    when (this) {
+        GlassPreset.SMOKED -> "Bawaan"
+        GlassPreset.CLEAR -> "Jernih"
+        GlassPreset.MILK -> "Susu"
+        GlassPreset.DARK -> "Gelap"
+    }
 
 @Composable
 private fun PhotoPosterEditorContent(
-    project: PosterProject,
+    state: PhotoPosterUiState.Ready,
     previewBitmap: Bitmap?,
+    livePreview: Boolean,
     exportState: PhotoPosterExportState,
     pickerSongs: List<PosterSong>,
+    isSoundAvailable: (PosterSong) -> Boolean,
     onLoadPickerSongs: () -> Unit,
     onPickAnotherPhoto: () -> Unit,
-    onLiveFrame: (Long) -> Unit,
-    onSetMode: (PosterMode) -> Unit,
+    onSetLivePreview: (Boolean) -> Unit,
     onMoveCard: (Int, Float, Float) -> Unit,
-    onMoveSparkle: (Int, Float, Float) -> Unit,
     onDragEnd: () -> Unit,
+    onSetArrangement: (PosterArrangement) -> Unit,
+    onSetBackground: (Background) -> Unit,
+    onSetGlassPreset: (GlassPreset) -> Unit,
+    onSetSparkle: (Float) -> Unit,
     onAddCard: (PosterSong) -> Unit,
     onRemoveCard: (Int) -> Unit,
-    onExport: () -> Unit,
+    onExport: (PosterExportRequest) -> Unit,
     onCancelExport: () -> Unit,
     onResetExport: () -> Unit,
     onSaveToGallery: () -> Unit,
     onShare: () -> Unit,
 ) {
+    val doc = state.doc
     var showSongPicker by remember { mutableStateOf(false) }
-    // One-time notice per photo: once dismissed it stays dismissed while
-    // this photo's project is being edited.
-    var fallbackNoticeDismissed by remember(project.photoUri) { mutableStateOf(false) }
-    var dragTarget by remember { mutableStateOf<PosterDragTarget?>(null) }
+    var showExportSheet by remember { mutableStateOf(false) }
+    var dismissedNotice by remember { mutableStateOf<String?>(null) }
+    var selectedPreset by remember { mutableStateOf(GlassPreset.SMOKED) }
+    var dragIndex by remember { mutableIntStateOf(-1) }
     var dragPos by remember { mutableStateOf(Offset.Zero) }
-    val latestProject by rememberUpdatedState(project)
-
-    // LIVE preview: advance time and ask the view model for frames; frames
-    // are dropped while one is still rendering, so this stays cheap.
-    LaunchedEffect(project.mode) {
-        if (project.mode != PosterMode.LIVE) return@LaunchedEffect
-        var timeMs = 0L
-        while (true) {
-            onLiveFrame(timeMs)
-            delay(120)
-            timeMs += 120
-            if (timeMs > 6_000L) timeMs = 0L
-        }
-    }
+    val latestDoc by rememberUpdatedState(doc)
 
     Column(
         modifier =
@@ -467,10 +484,11 @@ private fun PhotoPosterEditorContent(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Fallback-mode notice: segmentation could not run on this device,
-        // so the poster was built without a subject cutout. Shown once per
-        // photo (dismissible); editing and both exports work as usual.
-        if (!project.subjectCutoutAvailable && !fallbackNoticeDismissed) {
+        // Cut-out notice: shown when the poster was built without a
+        // person layer (no person found, or the cut-out is unavailable
+        // on this device). Dismissible; editing and exports work as usual.
+        val notice = state.cutoutNotice
+        if (notice != null && notice != dismissedNotice) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier =
@@ -481,18 +499,19 @@ private fun PhotoPosterEditorContent(
                         .padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
             ) {
                 Text(
-                    text = "Pemisahan subjek nggak tersedia di HP ini — poster dibuat tanpa potongan subjek. Kartu tetap bisa diatur & diekspor.",
+                    text = notice,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { fallbackNoticeDismissed = true }) {
+                TextButton(onClick = { dismissedNotice = notice }) {
                     Text("Mengerti")
                 }
             }
         }
 
-        // Preview (9:16) with drag handling for cards AND sparkles.
+        // Preview (9:16) with card dragging. Hit tests use the engine's
+        // own card bounds (poster pixels), slightly inflated.
         Box(
             modifier =
                 Modifier
@@ -503,56 +522,35 @@ private fun PhotoPosterEditorContent(
                     .pointerInput(Unit) {
                         detectDragGestures(
                             onDragStart = { offset ->
-                                val current = latestProject
+                                val current = latestDoc
                                 val w = size.width.toFloat()
                                 val h = size.height.toFloat()
                                 if (w <= 0f || h <= 0f) {
-                                    dragTarget = null
+                                    dragIndex = -1
                                     return@detectDragGestures
                                 }
-                                val nx = offset.x / w
-                                val ny = offset.y / h
-                                // Cards first (topmost = last drawn wins).
-                                val cardIndex =
+                                val px = offset.x / w * current.w
+                                val py = offset.y / h * current.h
+                                val hit =
                                     current.cards.indices.reversed().firstOrNull { i ->
-                                        val card = current.cards[i]
-                                        val cardW = card.widthFraction
-                                        // Card height fraction: width * 4:3 aspect,
-                                        // converted from width- to height-normalised.
-                                        // The rendered card is also ROTATED a few
-                                        // degrees; a slightly generous axis-aligned
-                                        // box (x1.15) covers the rotated corners.
-                                        val cardH = cardW * CARD_ASPECT * (w / h)
-                                        kotlin.math.abs(nx - card.x) <= cardW / 2f * HIT_BOX_GENEROSITY &&
-                                            kotlin.math.abs(ny - card.y) <= cardH / 2f * HIT_BOX_GENEROSITY
+                                        val b = PosterLayouts.bounds(current.cards[i])
+                                        val cx = (b.left + b.right) / 2f
+                                        val cy = (b.top + b.bottom) / 2f
+                                        val hw = (b.right - b.left) / 2f * HIT_BOX_GENEROSITY
+                                        val hh = (b.bottom - b.top) / 2f * HIT_BOX_GENEROSITY
+                                        kotlin.math.abs(px - cx) <= hw && kotlin.math.abs(py - cy) <= hh
                                     }
-                                if (cardIndex != null) {
-                                    val card = current.cards[cardIndex]
-                                    dragTarget = PosterDragTarget.Card(cardIndex)
-                                    dragPos = Offset(card.x, card.y)
-                                    return@detectDragGestures
-                                }
-                                // Sparkles: nearest centre within a generous radius.
-                                var bestIndex: Int? = null
-                                var bestDist = SPARKLE_HIT_RADIUS
-                                current.sparkles.forEachIndexed { i, sparkle ->
-                                    val d = hypot(nx - sparkle.x, (ny - sparkle.y) * (h / w))
-                                    if (d < bestDist) {
-                                        bestDist = d
-                                        bestIndex = i
-                                    }
-                                }
-                                val sparkleIndex = bestIndex
-                                if (sparkleIndex != null) {
-                                    val sparkle = current.sparkles[sparkleIndex]
-                                    dragTarget = PosterDragTarget.Sparkle(sparkleIndex)
-                                    dragPos = Offset(sparkle.x, sparkle.y)
+                                if (hit != null) {
+                                    val card = current.cards[hit]
+                                    dragIndex = hit
+                                    dragPos = Offset(card.x / current.w, card.y / current.h)
                                 } else {
-                                    dragTarget = null
+                                    dragIndex = -1
                                 }
                             },
                             onDrag = { change, dragAmount ->
-                                val target = dragTarget ?: return@detectDragGestures
+                                val index = dragIndex
+                                if (index < 0) return@detectDragGestures
                                 val w = size.width.toFloat()
                                 val h = size.height.toFloat()
                                 if (w <= 0f || h <= 0f) return@detectDragGestures
@@ -562,19 +560,14 @@ private fun PhotoPosterEditorContent(
                                         x = (dragPos.x + dragAmount.x / w).coerceIn(0f, 1f),
                                         y = (dragPos.y + dragAmount.y / h).coerceIn(0f, 1f),
                                     )
-                                when (target) {
-                                    is PosterDragTarget.Card ->
-                                        onMoveCard(target.index, dragPos.x, dragPos.y)
-                                    is PosterDragTarget.Sparkle ->
-                                        onMoveSparkle(target.index, dragPos.x, dragPos.y)
-                                }
+                                onMoveCard(index, dragPos.x, dragPos.y)
                             },
                             onDragEnd = {
-                                dragTarget = null
+                                dragIndex = -1
                                 onDragEnd()
                             },
                             onDragCancel = {
-                                dragTarget = null
+                                dragIndex = -1
                                 onDragEnd()
                             },
                         )
@@ -595,51 +588,110 @@ private fun PhotoPosterEditorContent(
         }
 
         Text(
-            text = "Seret kartu lagu atau sparkle di pratinjau buat mindahin posisinya.",
+            text = "Seret kartu lagu di pratinjau buat mindahin posisinya.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        // Mode toggle
+        // Preview mode
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(text = "Mode", style = MaterialTheme.typography.labelLarge)
+            Text(text = "Pratinjau", style = MaterialTheme.typography.labelLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
-                    selected = project.mode == PosterMode.PHOTO,
-                    onClick = { onSetMode(PosterMode.PHOTO) },
-                    label = { Text("Foto (PNG)") },
+                    selected = !livePreview,
+                    onClick = { onSetLivePreview(false) },
+                    label = { Text("Foto") },
                 )
                 FilterChip(
-                    selected = project.mode == PosterMode.LIVE,
-                    onClick = { onSetMode(PosterMode.LIVE) },
-                    label = { Text("Live (MP4 6 dtk)") },
+                    selected = livePreview,
+                    onClick = { onSetLivePreview(true) },
+                    label = { Text("Live") },
                 )
             }
         }
 
+        // Arrangement
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(text = "Tata Letak Kartu", style = MaterialTheme.typography.labelLarge)
+            androidx.compose.foundation.layout.FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PosterArrangement.entries.forEach { kind ->
+                    FilterChip(
+                        selected = doc.arrangement == kind,
+                        onClick = { onSetArrangement(kind) },
+                        label = { Text(kind.label()) },
+                    )
+                }
+            }
+        }
+
+        // Background
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(text = "Latar", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Background.entries.forEach { bg ->
+                    FilterChip(
+                        selected = doc.background == bg,
+                        onClick = { onSetBackground(bg) },
+                        label = { Text(bg.label()) },
+                    )
+                }
+            }
+        }
+
+        // Glass
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(text = "Kaca Kartu", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassPreset.entries.forEach { preset ->
+                    FilterChip(
+                        selected = selectedPreset == preset,
+                        onClick = {
+                            selectedPreset = preset
+                            onSetGlassPreset(preset)
+                        },
+                        label = { Text(preset.label()) },
+                    )
+                }
+            }
+        }
+
+        // Glints
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(text = "Kilau (sparkle)", style = MaterialTheme.typography.labelLarge)
+            Slider(
+                value = doc.look.sparkle,
+                onValueChange = { onSetSparkle(it) },
+                valueRange = 0f..1f,
+            )
+        }
+
         // Cards
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(text = "Kartu lagu (${project.cards.size}/${PosterProject.MAX_CARDS})", style = MaterialTheme.typography.labelLarge)
-            project.cards.forEachIndexed { index, card ->
+            Text(text = "Kartu lagu (${doc.songs.size}/$POSTER_MAX_SONGS)", style = MaterialTheme.typography.labelLarge)
+            doc.songs.forEachIndexed { index, song ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = card.song.title,
+                            text = song.title,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                         )
                         Text(
-                            text = card.song.artist,
+                            text = song.artist,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                         )
                     }
-                    if (project.cards.size > PosterProject.MIN_CARDS) {
+                    if (doc.songs.size > POSTER_MIN_SONGS) {
                         IconButton(onClick = { onRemoveCard(index) }) {
                             Icon(
                                 painter = painterResource(R.drawable.delete),
@@ -654,7 +706,7 @@ private fun PhotoPosterEditorContent(
                     onLoadPickerSongs()
                     showSongPicker = true
                 },
-                enabled = project.cards.size < PosterProject.MAX_CARDS,
+                enabled = doc.songs.size < POSTER_MAX_SONGS,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(painter = painterResource(R.drawable.add), contentDescription = null)
@@ -666,36 +718,28 @@ private fun PhotoPosterEditorContent(
         }
 
         // Export area
-        when (val state = exportState) {
+        when (val export = exportState) {
             PhotoPosterExportState.Idle -> {
                 Button(
-                    onClick = onExport,
+                    onClick = { showExportSheet = true },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.image),
                         contentDescription = null,
                     )
-                    Text(
-                        text =
-                            if (project.mode == PosterMode.LIVE) {
-                                "  Buat Poster Live MP4"
-                            } else {
-                                "  Buat Poster PNG"
-                            },
-                        style = MaterialTheme.typography.titleSmall,
-                    )
+                    Text(text = "  Buat Poster", style = MaterialTheme.typography.titleSmall)
                 }
             }
 
             is PhotoPosterExportState.Rendering -> {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     LinearProgressIndicator(
-                        progress = { state.progress },
+                        progress = { export.progress },
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        text = state.stageText,
+                        text = export.stageText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -721,10 +765,10 @@ private fun PhotoPosterEditorContent(
                         )
                         Text(
                             text =
-                                if (state.isLive) {
-                                    "Poster live selesai dibuat"
-                                } else {
-                                    "Poster selesai dibuat"
+                                when (export.output) {
+                                    MotionOutput.PICTURE -> "Poster selesai dibuat"
+                                    MotionOutput.VIDEO -> "Poster live selesai dibuat"
+                                    MotionOutput.MOTION_PHOTO -> "Foto bergerak selesai dibuat"
                                 },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
@@ -733,14 +777,14 @@ private fun PhotoPosterEditorContent(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = onSaveToGallery,
-                            enabled = !state.savedToGallery,
+                            enabled = !export.savedToGallery,
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.download),
                                 contentDescription = null,
                             )
-                            Text(if (state.savedToGallery) "  Tersimpan" else "  Simpan")
+                            Text(if (export.savedToGallery) "  Tersimpan" else "  Simpan")
                         }
                         OutlinedButton(
                             onClick = onShare,
@@ -762,7 +806,7 @@ private fun PhotoPosterEditorContent(
             is PhotoPosterExportState.Failed -> {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Ekspor gagal: ${state.message}",
+                        text = "Ekspor gagal: ${export.message}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -823,11 +867,198 @@ private fun PhotoPosterEditorContent(
             },
         )
     }
+
+    if (showExportSheet) {
+        PosterExportSheet(
+            doc = doc,
+            isSoundAvailable = isSoundAvailable,
+            onDismiss = { showExportSheet = false },
+            onConfirm = { request ->
+                showExportSheet = false
+                onExport(request)
+            },
+        )
+    }
 }
 
-/** Must match PhotoPosterRenderer's portrait card aspect (height = width * 4/3). */
-private const val CARD_ASPECT: Float = 4f / 3f
+/**
+ * The export sheet: output type (Foto / Video / Foto Bergerak), picture
+ * format, loop length, and the song sound. The sound can only come from
+ * a song whose file is on this device (a local song); when none of the
+ * poster's songs qualifies, that is said honestly and the moving
+ * poster is made silent.
+ */
+@Composable
+private fun PosterExportSheet(
+    doc: PosterDoc,
+    isSoundAvailable: (PosterSong) -> Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (PosterExportRequest) -> Unit,
+) {
+    var output by remember { mutableStateOf(MotionOutput.PICTURE) }
+    var format by remember { mutableStateOf(ExportFormat.PNG) }
+    var lengthSec by remember { mutableIntStateOf(10) }
+    var soundOn by remember { mutableStateOf(true) }
+    val firstLocal = doc.songs.indexOfFirst { isSoundAvailable(it) }
+    var soundSongIndex by remember { mutableIntStateOf(if (firstLocal >= 0) firstLocal else 0) }
+    val anySound = firstLocal >= 0
 
-/** Hit-box slack so the rotated cards' corners stay grabbable. */
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Buat Poster") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(text = "Jenis", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = output == MotionOutput.PICTURE,
+                            onClick = { output = MotionOutput.PICTURE },
+                            label = { Text("Foto") },
+                        )
+                        FilterChip(
+                            selected = output == MotionOutput.VIDEO,
+                            onClick = { output = MotionOutput.VIDEO },
+                            label = { Text("Video") },
+                        )
+                        FilterChip(
+                            selected = output == MotionOutput.MOTION_PHOTO,
+                            onClick = { output = MotionOutput.MOTION_PHOTO },
+                            label = { Text("Foto Bergerak") },
+                        )
+                    }
+                }
+                if (output == MotionOutput.PICTURE) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(text = "Format", style = MaterialTheme.typography.labelLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = format == ExportFormat.PNG,
+                                onClick = { format = ExportFormat.PNG },
+                                label = { Text("PNG") },
+                            )
+                            FilterChip(
+                                selected = format == ExportFormat.JPEG,
+                                onClick = { format = ExportFormat.JPEG },
+                                label = { Text("JPEG") },
+                            )
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(text = "Durasi putaran", style = MaterialTheme.typography.labelLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(8, 10, 12, 15).forEach { sec ->
+                                FilterChip(
+                                    selected = lengthSec == sec,
+                                    onClick = { lengthSec = sec },
+                                    label = { Text("$sec dtk") },
+                                )
+                            }
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(text = "Suara lagu", style = MaterialTheme.typography.labelLarge)
+                        if (!anySound) {
+                            Text(
+                                text =
+                                    "Nggak bisa dipake di poster ini: suara cuma bisa dari lagu lokal " +
+                                        "yang filenya ada di HP ini. Poster bergeraknya dibuat tanpa suara.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = soundOn,
+                                    onClick = { soundOn = true },
+                                    label = { Text("Ada") },
+                                )
+                                FilterChip(
+                                    selected = !soundOn,
+                                    onClick = { soundOn = false },
+                                    label = { Text("Tanpa suara") },
+                                )
+                            }
+                            if (soundOn) {
+                                Text(
+                                    text = "Lagu yang bunyi:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                doc.songs.forEachIndexed { index, song ->
+                                    val available = isSoundAvailable(song)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clickable(enabled = available) {
+                                                    soundSongIndex = index
+                                                }
+                                                .padding(vertical = 4.dp),
+                                    ) {
+                                        Checkbox(
+                                            checked = soundSongIndex == index,
+                                            onCheckedChange =
+                                                if (available) {
+                                                    { soundSongIndex = index }
+                                                } else {
+                                                    null
+                                                },
+                                            enabled = available,
+                                        )
+                                        Text(
+                                            text =
+                                                if (available) {
+                                                    song.title
+                                                } else {
+                                                    "${song.title} (bukan lagu lokal)"
+                                                },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color =
+                                                if (available) {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onConfirm(
+                        PosterExportRequest(
+                            output = output,
+                            format = format,
+                            lengthSec = lengthSec,
+                            sound = soundOn && anySound,
+                            soundSongIndex = soundSongIndex,
+                        ),
+                    )
+                },
+            ) {
+                Text("Buat")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal")
+            }
+        },
+    )
+}
+
+/** Hit-box slack so the tilted cards' corners stay grabbable. */
 private const val HIT_BOX_GENEROSITY: Float = 1.15f
-private const val SPARKLE_HIT_RADIUS: Float = 0.09f
