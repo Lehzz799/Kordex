@@ -296,9 +296,6 @@ dependencies {
     implementation("androidx.media3:media3-ui:${libs.versions.media3.get()}")
     implementation("androidx.media3:media3-ui-compose:${libs.versions.media3.get()}")
     implementation(libs.media3.cast)
-    implementation(libs.media3.transformer)
-    implementation(libs.media3.effect)
-    implementation(libs.onnxruntime.android)
     implementation(libs.mediarouter)
     implementation("com.google.android.gms:play-services-auth:22.0.0")
 

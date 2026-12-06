@@ -751,17 +751,6 @@ fun LocalPlaylistScreen(
                                         }
 
                                         MediaDetailIconAction(
-                                            icon = R.drawable.image,
-                                            contentDescription = R.string.create_photo_poster,
-                                            contentColor = contentColor,
-                                            onClick = {
-                                                navController.navigate(
-                                                    "photo_poster_studio/${playlist.id}",
-                                                )
-                                            },
-                                        )
-
-                                        MediaDetailIconAction(
                                             icon = R.drawable.mix,
                                             contentDescription = R.string.start_mix,
                                             contentColor = contentColor,
