@@ -3,6 +3,7 @@ package app.kordex.photoposter.cutout
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtException
 import ai.onnxruntime.OrtSession
 import android.app.ActivityManager
 import android.content.Context
@@ -10,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
@@ -28,6 +30,19 @@ import kotlin.math.roundToInt
 /** Why a cut-out did not give a person. */
 enum class CutoutProblem { NO_PERSON, FAILED, OUT_OF_MEMORY, NOT_SUPPORTED }
 
+/**
+ * How heavy a cut-out this phone gets. Low-end phones (little RAM, a low-RAM system flag, or a 32-bit process)
+ * get the LIGHTWEIGHT profile: one inference pass at short side 256 on a photo copy of at most 1080 px, with a
+ * small sequential ONNX session — the full two-pass 384 profile can kill the process outright on such hardware
+ * (a native crash inside ONNX Runtime cannot be caught), so the workload itself has to shrink. [forcedLightweight]
+ * is the permanent version of the same decision, latched after a previous cut-out died mid-inference (see the
+ * crash marker in [PersonCutout]).
+ */
+class CutoutProfile(
+    val lowEnd: Boolean,
+    val forcedLightweight: Boolean,
+)
+
 class CutoutResult(
     /** The matte (ALPHA_8) at the source size, or null on a problem. */
     val mask: Bitmap?,
@@ -43,6 +58,12 @@ object PersonCutout {
     private const val ASSET = "poster/modnet.aumn"
     private const val MODEL_FILE = "modnet-v1.onnx"
 
+    /** Lightweight profile: the network's short side (the smallest of the normal tiers)… */
+    private const val LOW_END_SHORT_SIDE = 256
+
+    /** …and the largest photo copy the lightweight profile ever works on. */
+    private const val LOW_END_MAX_PHOTO_SIDE = 1080
+
     @Volatile private var session: OrtSession? = null
     private val sessionLock = Any()
 
@@ -54,11 +75,49 @@ object PersonCutout {
         }
     }
 
+    // ---- device profile, crash marker ----------------------------------------------------------------------------
+
+    /** Where the model, the crash marker and the force-lightweight flag live (survives process death). */
+    private fun posterDir(context: Context): File = File(context.noBackupFilesDir, "poster").apply { mkdirs() }
+
+    /** Present only while a cut-out is inside its native inference section; left behind by a process death. */
+    private fun markerFile(context: Context): File = File(posterDir(context), "cutout_running.marker")
+
+    /** Once written, this phone always gets the lightweight cut-out profile. */
+    private fun forceLightFile(context: Context): File = File(posterDir(context), "cutout_force_lightweight.flag")
+
+    /** This phone's cut-out profile (see [CutoutProfile]); the persisted crash decision wins over the hardware tests. */
+    fun profile(context: Context): CutoutProfile {
+        val forced = forceLightFile(context).isFile
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val hardwareLowEnd =
+            am?.isLowRamDevice == true ||
+                (am?.memoryClass ?: Int.MAX_VALUE) < 256 ||
+                Build.SUPPORTED_64_BIT_ABIS.isEmpty()
+        return CutoutProfile(lowEnd = forced || hardwareLowEnd, forcedLightweight = forced)
+    }
+
+    /**
+     * Called when the poster studio opens. A leftover crash marker means the previous process died while ONNX
+     * inference was running (the marker is deleted on every orderly exit of [run], so only a death leaves one):
+     * latch the lightweight profile for this phone for good, drop any session built with the heavy options, and
+     * consume the marker. Returns true when a previous death was found.
+     */
+    fun consumeCrashMarker(context: Context): Boolean {
+        val marker = markerFile(context)
+        if (!marker.isFile) return false
+        runCatching { marker.delete() }
+        runCatching { forceLightFile(context).writeText("latched after a cut-out crash") }
+        release()
+        Log.w("KordexCutout", "previous cut-out died mid-inference; lightweight profile latched for this phone")
+        return true
+    }
+
     // ---- model ---------------------------------------------------------------------------------------------------
 
     /** The rebuilt float32 model in the app's private files; built from the packed asset the first time. */
     private fun modelFile(context: Context): File {
-        val dir = File(context.noBackupFilesDir, "poster").apply { mkdirs() }
+        val dir = posterDir(context)
         val file = File(dir, MODEL_FILE)
         if (file.isFile && file.length() > 1_000_000) return file
         val tmp = File(dir, "$MODEL_FILE.part")
@@ -155,20 +214,36 @@ object PersonCutout {
         return ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).float
     }
 
-    private fun session(context: Context): OrtSession =
+    private fun session(context: Context, profile: CutoutProfile): OrtSession =
         session ?: synchronized(sessionLock) {
             session ?: run {
                 val env = OrtEnvironment.getEnvironment()
-                val threads = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 4)
                 val options =
                     OrtSession.SessionOptions().apply {
-                        setIntraOpNumThreads(threads)
-                        setInterOpNumThreads(1)
+                        if (profile.lowEnd) {
+                            // Lightweight: few threads, one thing at a time — a small, predictable workspace.
+                            setIntraOpNumThreads(2)
+                            setInterOpNumThreads(1)
+                            setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
+                        } else {
+                            setIntraOpNumThreads((Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 4))
+                            setInterOpNumThreads(1)
+                        }
                         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
                     }
                 env.createSession(modelFile(context).absolutePath, options).also { session = it }
             }
         }
+
+    /** Drops the session and the unpacked model, so the next [session] call rebuilds both from the packed asset. */
+    private fun invalidateModel(context: Context) {
+        synchronized(sessionLock) {
+            runCatching { session?.close() }
+            session = null
+            runCatching { File(posterDir(context), MODEL_FILE).delete() }
+            runCatching { File(posterDir(context), "$MODEL_FILE.part").delete() }
+        }
+    }
 
     /**
      * A session of its own for the video cut-out (FEATURES.md 22.12), with [threads] threads that sleep between frames
@@ -220,46 +295,101 @@ object PersonCutout {
 
     /**
      * Finds the person in [photo] and returns its matte at the photo's size. [progress] gets 0..1 (estimated; the
-     * network gives no progress of its own). Runs on the calling (background) thread at low priority. The network runs
-     * twice, on the photo and on its mirror image, and keeps what both runs agree on ([PhotoMatte]); loose specks are
-     * removed and small holes closed before the matte is scaled to the photo.
+     * network gives no progress of its own). Runs on the calling (background) thread at low priority.
+     *
+     * On a normal phone the network runs twice, on the photo and on its mirror image, and keeps what both runs
+     * agree on ([PhotoMatte]); loose specks are removed and small holes closed before the matte is scaled to the
+     * photo. On a low-end phone ([CutoutProfile.lowEnd]) it runs ONCE at short side [LOW_END_SHORT_SIDE] on a
+     * working copy of at most [LOW_END_MAX_PHOTO_SIDE] px: the heavy profile can kill the process on such
+     * hardware, and a native death inside ONNX Runtime cannot be caught, so the workload itself is the fix.
+     *
+     * The crash marker brackets the whole native section: written before the session is built, deleted in a
+     * finally on EVERY orderly exit (success, typed failure, cancellation). Only a process death leaves it
+     * behind; [consumeCrashMarker] then latches the lightweight profile for this phone.
+     *
+     * If ONNX fails at the Java level (an [OrtException] while building the session or running the network), the
+     * unpacked model may be corrupt: it is deleted, rebuilt from the packed asset, and the cut-out retried ONCE
+     * before the failure is surfaced (the caller degrades to a poster without a person layer).
      */
     fun run(context: Context, photo: Bitmap, cancel: Cancel, progress: (Float) -> Unit): CutoutResult {
         if (!supported) return CutoutResult(null, CutoutProblem.NOT_SUPPORTED)
+        val profile = profile(context)
+        runCatching { markerFile(context).writeText("cut-out running") }
+        try {
+            var sawOrtException = false
+            var attempt = 0
+            while (true) {
+                attempt++
+                val result = runAttempt(context, photo, cancel, progress, profile) { sawOrtException = true }
+                if (result.problem == null || !sawOrtException || attempt >= 2) return result
+                Log.w("KordexCutout", "ONNX failure (attempt $attempt); re-unpacking the model and retrying once")
+                invalidateModel(context)
+                sawOrtException = false
+                System.gc()
+            }
+        } finally {
+            runCatching { markerFile(context).delete() }
+        }
+    }
+
+    /** One full cut-out attempt (see [run]); [onOrtException] notes every Java-level ONNX failure it sees. */
+    private fun runAttempt(
+        context: Context,
+        photo: Bitmap,
+        cancel: Cancel,
+        progress: (Float) -> Unit,
+        profile: CutoutProfile,
+        onOrtException: () -> Unit,
+    ): CutoutResult {
         val oldPriority = runCatching { Process.getThreadPriority(Process.myTid()) }.getOrDefault(0)
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+        // The lightweight profile works on a smaller copy, so the big original is never duplicated.
+        val work = if (profile.lowEnd) downscaleToMax(photo, LOW_END_MAX_PHOTO_SIDE) else photo
         try {
             progress(0.02f)
             val sess = try {
-                session(context)
+                session(context, profile)
             } catch (t: Throwable) {
+                if (t is OrtException) onOrtException()
                 Log.w("KordexCutout", "model could not be loaded", t)
                 return CutoutResult(null, if (t is OutOfMemoryError) CutoutProblem.OUT_OF_MEMORY else CutoutProblem.FAILED)
             }
             progress(0.12f)
-            for (short in sizes(context)) {
+            for (short in if (profile.lowEnd) listOf(LOW_END_SHORT_SIDE) else sizes(context)) {
                 if (cancel.cancelled) throw CancellationException()
-                val (nw, nh) = netSize(photo.width, photo.height, short)
+                val (nw, nh) = netSize(work.width, work.height, short)
                 if (!enoughMemory(context, nw, nh)) continue
                 try {
                     progress(0.2f)
                     val t0 = SystemClock.elapsedRealtime()
-                    val matte = infer(sess, photo, nw, nh, mirror = false, cancel) ?: continue
+                    val matte = infer(sess, work, nw, nh, mirror = false, cancel) ?: continue
+                    if (profile.lowEnd) {
+                        // Single pass: no mirror run and no combine — the one matte is tidied on its own.
+                        progress(0.92f)
+                        val single = refine(matte, null, nw, nh, work)
+                        Log.i(
+                            "KordexCutout",
+                            "photo cut-out (lightweight): ${work.width}x${work.height}, network ${nw}x$nh once " +
+                                "(${SystemClock.elapsedRealtime() - t0} ms), result ${single.problem ?: "ok"}",
+                        )
+                        return atPhotoSize(single, work, photo)
+                    }
                     progress(0.55f)
                     val t1 = SystemClock.elapsedRealtime()
-                    val mirrored = infer(sess, photo, nw, nh, mirror = true, cancel) ?: continue
+                    val mirrored = infer(sess, work, nw, nh, mirror = true, cancel) ?: continue
                     progress(0.92f)
                     val t2 = SystemClock.elapsedRealtime()
-                    val result = refine(matte, mirrored, nw, nh, photo)
+                    val result = refine(matte, mirrored, nw, nh, work)
                     Log.i(
                         "KordexCutout",
-                        "photo cut-out: ${photo.width}x${photo.height}, network ${nw}x$nh twice (photo ${t1 - t0} ms, mirror ${t2 - t1} ms), " +
+                        "photo cut-out: ${work.width}x${work.height}, network ${nw}x$nh twice (photo ${t1 - t0} ms, mirror ${t2 - t1} ms), " +
                             "matte ${SystemClock.elapsedRealtime() - t2} ms, result ${result.problem ?: "ok"}",
                     )
                     return result
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
+                    if (t is OrtException) onOrtException()
                     if (cancel.cancelled) throw CancellationException()
                     Log.w("KordexCutout", "cut-out at $short failed, trying smaller", t)
                     System.gc()
@@ -267,8 +397,32 @@ object PersonCutout {
             }
             return CutoutResult(null, CutoutProblem.OUT_OF_MEMORY)
         } finally {
+            if (work !== photo) work.recycle()
             runCatching { Process.setThreadPriority(oldPriority) }
         }
+    }
+
+    /** A copy of [photo] with no side over [maxSide], or [photo] itself when it already fits. */
+    private fun downscaleToMax(photo: Bitmap, maxSide: Int): Bitmap {
+        val m = max(photo.width, photo.height)
+        if (m <= maxSide) return photo
+        val k = maxSide / m.toFloat()
+        return Bitmap.createScaledBitmap(
+            photo,
+            max(1, (photo.width * k).roundToInt()),
+            max(1, (photo.height * k).roundToInt()),
+            true,
+        )
+    }
+
+    /** A result whose matte was refined at the working copy's size, re-scaled to the original photo's size. */
+    private fun atPhotoSize(result: CutoutResult, work: Bitmap, photo: Bitmap): CutoutResult {
+        val mask = result.mask ?: return result
+        if (work === photo || (mask.width == photo.width && mask.height == photo.height)) return result
+        val scaled = Bitmap.createBitmap(photo.width, photo.height, Bitmap.Config.ALPHA_8)
+        Canvas(scaled).drawBitmap(mask, null, RectF(0f, 0f, photo.width.toFloat(), photo.height.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
+        mask.recycle()
+        return CutoutResult(scaled, result.problem)
     }
 
     /** Short side [short], long side at most 1024, both multiples of 32. */
@@ -329,13 +483,19 @@ object PersonCutout {
     }
 
     /**
-     * The matte at the photo's size from the two runs ([PhotoMatte.combine]: the photo's edge rule, under about 8 % -> 0
-     * and over about 96 % solid, then what both runs agree on), loose specks removed and small holes closed
-     * ([PhotoMatte.tidy]), scaled up and given a 1 px feather; less than 2 % coverage means no person was found.
+     * The matte at the photo's size from the network run(s): with a mirror run, [PhotoMatte.combine] (the photo's
+     * edge rule, under about 8 % -> 0 and over about 96 % solid, then what both runs agree on); from a single run
+     * (the lightweight profile, [mirrored] null), [PhotoMatte.combineSingle] applies the same edge rule alone.
+     * Either way loose specks are removed and small holes closed ([PhotoMatte.tidy]), the matte is scaled up and
+     * given a 1 px feather; less than 2 % coverage means no person was found.
      */
-    private fun refine(matte: FloatArray, mirrored: FloatArray, nw: Int, nh: Int, photo: Bitmap): CutoutResult {
+    private fun refine(matte: FloatArray, mirrored: FloatArray?, nw: Int, nh: Int, photo: Bitmap): CutoutResult {
         val bytes = ByteArray(nw * nh)
-        PhotoMatte.combine(matte, mirrored, nw, nh, bytes)
+        if (mirrored != null) {
+            PhotoMatte.combine(matte, mirrored, nw, nh, bytes)
+        } else {
+            PhotoMatte.combineSingle(matte, nw, nh, bytes)
+        }
         PhotoMatte.tidy(bytes, nw, nh)
         var covered = 0
         for (b in bytes) if ((b.toInt() and 0xFF) > 127) covered++

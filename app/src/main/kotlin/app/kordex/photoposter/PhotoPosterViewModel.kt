@@ -213,6 +213,9 @@ class PhotoPosterViewModel
         private var previewFromMotion = false
 
         init {
+            // A leftover cut-out crash marker means the previous process died inside ONNX inference:
+            // latch the lightweight cut-out profile for this phone before anything runs the network.
+            PersonCutout.consumeCrashMarker(context)
             loadPlaylistSongs()
         }
 
@@ -297,6 +300,7 @@ class PhotoPosterViewModel
                         _uiState.value =
                             PhotoPosterUiState.Processing("Memisahkan subjek foto...")
                         val cancel = PersonCutout.Cancel().also { cutoutCancel = it }
+                        val cutoutProfile = PersonCutout.profile(context)
                         var mask: Bitmap? = null
                         var notice: String? = null
                         var shadowDirection: Float? = null
@@ -329,6 +333,15 @@ class PhotoPosterViewModel
                             notice =
                                 "Pemisahan subjek nggak tersedia di HP ini — poster dibuat tanpa potongan subjek. Kartu tetap bisa diatur & diekspor."
                         }
+                        // Say honestly when the lightweight profile ran: on a fallback it explains the
+                        // lighter separation, and after a previous crash (the latched profile) it is the
+                        // only notice even when the light cut-out succeeded.
+                        notice =
+                            when {
+                                notice == null && cutoutProfile.forcedLightweight -> LIGHTWEIGHT_NOTICE
+                                notice != null && cutoutProfile.lowEnd -> notice + "\n" + LIGHTWEIGHT_NOTICE
+                                else -> notice
+                            }
                         fullMask = mask
 
                         highlights =
@@ -944,6 +957,10 @@ class PhotoPosterViewModel
 
             /** Full photo decode cap (long side): poster is 1080 wide; headroom for the breathing zoom. */
             private const val MAX_PHOTO_SIDE: Int = 2048
+
+            /** Note appended to the cut-out notice when the lightweight profile ran on this phone. */
+            private const val LIGHTWEIGHT_NOTICE: String =
+                "Mode pemisah ringan aktif untuk perangkat ini."
 
             /** Preview photo width; the preview layer is rendered from this downscale. */
             private const val PREVIEW_PHOTO_WIDTH: Int = 1080

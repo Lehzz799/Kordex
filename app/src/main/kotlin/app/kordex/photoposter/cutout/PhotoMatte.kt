@@ -43,6 +43,21 @@ object PhotoMatte {
         return covered
     }
 
+    /**
+     * The matte (same edge rule as [combine]) of a SINGLE network run, with no mirror run to agree with. Used by
+     * the lightweight cut-out profile on low-end phones, where the second (mirror) inference is skipped entirely;
+     * [tidy] still applies afterwards, exactly as on the two-run path.
+     */
+    fun combineSingle(a: FloatArray, w: Int, h: Int, out: ByteArray): Int {
+        var covered = 0
+        for (i in 0 until w * h) {
+            val b = (edgeRule(a[i]) * 255f).roundToInt().coerceIn(0, 255)
+            if (b > 127) covered++
+            out[i] = b.toByte()
+        }
+        return covered
+    }
+
     private fun edgeRule(v: Float): Float =
         when {
             v < 0.08f -> 0f
